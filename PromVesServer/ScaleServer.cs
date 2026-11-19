@@ -226,9 +226,10 @@ namespace PromVesServer
                             _storage,
                             resultСoefficientPN.Data
                             );
-
+                        tasks.Add(Task.Run(
+                            () => tasks.Add(_comPortService.ConnectPortPN(stoppingToken))));
                         //создание нового компонента в List
-                        tasks.Add(_comPortService.ConnectPortPN(stoppingToken));
+
                     }
                 }
                 else

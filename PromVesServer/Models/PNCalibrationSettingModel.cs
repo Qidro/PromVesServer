@@ -21,6 +21,9 @@ namespace PromVesServer.Models
         // Коэффициент пересчёта значения канала в массу.
         // Тип decimal позволяет сохранить точность вычислений.
         public decimal WeightCoefficient { get; set; }
+
+        // Смещение результата расчёта веса.
+        public decimal WeightOffset { get; set; }
     }
 
     // Корневой объект файла ConfigСalibration.json.

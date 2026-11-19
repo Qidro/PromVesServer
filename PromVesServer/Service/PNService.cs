@@ -101,7 +101,7 @@ namespace PromVesServer.Service
                 for (int i = 0; i < latest.Length; i++)
                 {
                     _storageCalibration.UpdateValue(i + 1, latest[i]);
-                    var calculatedWeight = (latest[i] - _PNCalibrationSetting[i].ZeroCode) * _PNCalibrationSetting[i].WeightCoefficient;
+                    var calculatedWeight = (latest[i] - _PNCalibrationSetting[i].ZeroCode) * _PNCalibrationSetting[i].WeightCoefficient + _PNCalibrationSetting[i].WeightOffset;
                     //старая версия
                     //var calculatedWeight = latest[i] * _PNCalibrationSetting[i].WeightCoefficient;
                     // Округление вниз до ближайшего значения, кратного 50:

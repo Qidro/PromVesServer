@@ -393,7 +393,8 @@ namespace PromVesServer.Service
                         $"ZeroCode={setting.ZeroCode}, " +
                         $"ReferenceCode={setting.ReferenceCode}, " +
                         $"ReferenceWeight={setting.ReferenceWeight}, " +
-                        $"WeightCoefficient={setting.WeightCoefficient}");
+                        $"WeightCoefficient={setting.WeightCoefficient}, " +
+                        $"WeightOffset={setting.WeightOffset}");
                 }
 
                 return ServiceResult<List<PNCalibrationSettingModel>>
