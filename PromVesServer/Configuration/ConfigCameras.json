@@ -2,17 +2,10 @@
   "cameras": [
     {
       "id": 1,
-      "type": "video",
+      "type": "recognition",
       "login": "admin",
-      "password": "12345qwert",
-      "ip": "192.168.1.65"
-    },
-    {
-      "id": 2,
-      "type": "photo",
-      "login": "admin",
-      "password": "12345qwert",
-      "ip": "192.168.1.71"
+      "password": "345qwert",
+      "ip": "192.168.1.67"
     }
   ]
 }

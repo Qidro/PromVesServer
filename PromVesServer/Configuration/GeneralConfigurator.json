@@ -1,7 +1,7 @@
 {
   "GeneralConfigurator": {
     "Protocol": "St",
-    "Board": "GreenBoard",
+    "Board": "YHLBoard",
     "UseCamera": false,
     "StateDynamic": false
   }

@@ -28,6 +28,29 @@ namespace PromVesServer.Service
         private readonly CounterStorageService _storage;
         // Дискретность измерения веса.
         private const decimal WeightStep = 50;
+        // Условие малого положительного веса для автоматического зануления.
+        private const decimal AutoZeroWeightLimit = WeightStep * 2;
+        // Малый вес должен сохраняться в заданном диапазоне около пяти секунд.
+        private static readonly TimeSpan AutoZeroStableDuration = TimeSpan.FromSeconds(5);
+        // Состояние автоматического зануления хранится отдельно для каждого канала.
+        private readonly AutoZeroState[] _autoZeroStates = new AutoZeroState[6];
+
+        // Временное состояние одного канала автоматического зануления.
+        // Оно создаётся только после получения первого корректного значения канала.
+        private sealed class AutoZeroState
+        {
+            // Момент, когда канал впервые попал в диапазон автозануления.
+            // Null означает, что стабильный малый вес ещё не обнаружен.
+            public long? StableSince { get; set; }
+
+            // Дополнительная поправка к ZeroCode, рассчитанная по малому грузу.
+            // После зануления она вычитается из всех последующих кодов канала.
+            public decimal AdditionalZeroCode { get; set; }
+
+            // Не позволяет повторно занулять один и тот же малый груз на каждом кадре.
+            // Флаг сбрасывается, когда измеренный вес выходит из допустимого диапазона.
+            public bool IsApplied { get; set; }
+        }
 
         public PNService(SerialPortSettingsModel settings, ILogger<PNService> logger, CounterStoragePNService storageCalibration,
             CounterStorageService storage, List<PNCalibrationSettingModel> PNCalibrationSetting)
@@ -101,7 +124,51 @@ namespace PromVesServer.Service
                 for (int i = 0; i < latest.Length; i++)
                 {
                     _storageCalibration.UpdateValue(i + 1, latest[i]);
-                    var calculatedWeight = (latest[i] - _PNCalibrationSetting[i].ZeroCode) * _PNCalibrationSetting[i].WeightCoefficient + _PNCalibrationSetting[i].WeightOffset;
+                    var calibration = _PNCalibrationSetting[i];
+                    var autoZeroState = _autoZeroStates[i] ??= new AutoZeroState();
+
+                    // Сначала вычитаем базовый ноль из конфигурации и уже применённую
+                    // динамическую поправку. WeightOffset добавляется после пересчёта
+                    // кода в вес, поэтому он также учитывается при проверке диапазона.
+                    var calculatedWeight = (latest[i] - calibration.ZeroCode - autoZeroState.AdditionalZeroCode)
+                        * calibration.WeightCoefficient
+                        + calibration.WeightOffset;
+
+                    var now = timer.ElapsedMilliseconds;
+
+                    // Автозануление предназначено для небольшого постоянного груза
+                    // вроде снега или льда. Нулевой вес и вес, равный двум дискретам
+                    // или больше, условию не соответствуют.
+                    if (calculatedWeight > 0 && calculatedWeight < AutoZeroWeightLimit)
+                    {
+                        // Запускаем таймер только при первом попадании в диапазон.
+                        // Пока значение остаётся в диапазоне, время начала не меняется.
+                        autoZeroState.StableSince ??= now;
+
+                        // После пяти секунд стабильности принимаем текущую нагрузку
+                        // за новый ноль. Переводим вес обратно в единицы кода, чтобы
+                        // дополнительная поправка корректно работала до умножения
+                        // на WeightCoefficient в следующих кадрах.
+                        if (!autoZeroState.IsApplied &&
+                            now - autoZeroState.StableSince >= AutoZeroStableDuration.TotalMilliseconds)
+                        {
+                            autoZeroState.AdditionalZeroCode += calculatedWeight / calibration.WeightCoefficient;
+                            autoZeroState.IsApplied = true;
+                            calculatedWeight = calibration.WeightOffset;
+                            _logger.LogInformation(
+                                $"Канал {i + 1}: выполнено автоматическое зануление, " +
+                                $"добавочная нулевая поправка={autoZeroState.AdditionalZeroCode}");
+                        }
+                    }
+                    else
+                    {
+                        // Любое существенное изменение веса означает, что условие
+                        // стабильности нарушено. Разрешаем новый цикл автозануления
+                        // после следующего стабильного малого груза.
+                        autoZeroState.StableSince = null;
+                        autoZeroState.IsApplied = false;
+                    }
+
                     //старая версия
                     //var calculatedWeight = latest[i] * _PNCalibrationSetting[i].WeightCoefficient;
                     // Округление вниз до ближайшего значения, кратного 50:
