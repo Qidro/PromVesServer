@@ -49,5 +49,9 @@
   <Content Update="Configuration\ConfigCameras.json">
     <CopyToOutputDirectory>Always</CopyToOutputDirectory>
   </Content>
+
+  <Content Update="Configuration\ConfigDynamic.json">
+    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+  </Content>
 </ItemGroup>
 </Project>

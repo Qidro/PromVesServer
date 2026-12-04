@@ -40,6 +40,13 @@ try
         .AddJsonFile(
             filePath,
             optional: false,
+            reloadOnChange: true)
+        .AddJsonFile(
+            Path.Combine(
+                AppContext.BaseDirectory,
+                "Configuration",
+                "ConfigDynamic.json"),
+            optional: false,
             reloadOnChange: true);
 
     builder.Services.AddHostedService<ScaleServer>();

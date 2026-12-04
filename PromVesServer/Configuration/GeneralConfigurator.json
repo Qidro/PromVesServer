@@ -1,7 +1,7 @@
 {
   "GeneralConfigurator": {
-    "Protocol": "St",
-    "Board": "YHLBoard",
+    "Protocol": "DigitalSensor",
+    "Board": "None",
     "UseCamera": false,
     "StateDynamic": false
   }

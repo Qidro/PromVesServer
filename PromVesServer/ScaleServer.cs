@@ -239,6 +239,30 @@ namespace PromVesServer
                     return;
                 }
             }
+            else if (resutConfig.Data.Protocol == "DigitalSensor") //для цифровых датчиков
+            {
+                // Передаём агрегатору только реально настроенные COM-порты.
+                // Остальные боковые стороны вагона будут иметь вес 0.
+                _railcarWeightAggregator.SetActivePorts(ports.Select(port => port.Id));
+
+                //перебираем ports с конфигурациями com портов 
+                foreach (var port in ports)
+                {
+                    _logger.LogDebug("Записываем com порт");
+                    //создаем для каждого обьекта свой logger
+                    var readerLogger = _loggerFactory.CreateLogger<ComPortService>();
+
+                    var _comPortService = new ComPortService(port,
+                        readerLogger,
+                        _storage,
+                        resutConfig.Data.Protocol == "DigitalSensor",
+                        _dynamicWeightCalculator);
+
+                    //создание нового компонента в List
+                    tasks.Add(
+                        _comPortService.ReadDigitalSensorAsync(stoppingToken, resutConfig.Data.StateDynamic));
+                }
+            }
             else
             {
                 _logger.LogError("Произошла ошибка получения конфигурации протокола, причина: неизвестный протокол");

@@ -365,6 +365,131 @@ namespace PromVesServer.Service
                 }
             }
         }
+
+        // Открывает COM-порт и постоянно запрашивает значение цифрового датчика
+        // командой VALxx до остановки приложения.
+        // Для адресов 1–9 используется формат VAL01–VAL09, для адресов 10 и выше — VAL10 и т.д.
+        public async Task ReadDigitalSensorAsync(CancellationToken cancellationToken, bool stateDynamic)
+        {
+            // Формат адреса всегда содержит минимум две цифры:
+            // IdSlave=1 -> VAL01, IdSlave=10 -> VAL10.
+            string command = $"VAL{IdSlave:D2}\r";
+            byte[] commandBytes = Encoding.ASCII.GetBytes(command);
+
+            //При ошибке COM-порта внешний цикл закрывает порт, ждёт и пытается
+            //подключится повторно
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    // Символ CR используется как разделитель ответа датчика.
+                    _serialPort.NewLine = "\r";
+                    _serialPort.ReadTimeout = 5000;
+                    _serialPort.Open();
+                    _logger.LogInformation("Подключили цифровой датчик {Port}", NamePort);
+
+                    byte[] buffer = new byte[256];
+                    var response = new StringBuilder();
+
+                    // Пока приложение работает, постоянно отправляем запросы
+                    // и обрабатываем ответы цифрового датчика.
+                    while (!cancellationToken.IsCancellationRequested)
+                    {
+                        // Отправляем команду в ASCII-кодировке.
+                        await _serialPort.BaseStream.WriteAsync(commandBytes, cancellationToken);
+                        await _serialPort.BaseStream.FlushAsync(cancellationToken);
+
+                        _logger.LogDebug("[{Port}] Отправлена команда цифровому датчику: {Command}",
+                            NamePort, command.Replace("\r", "\\r"));
+
+                        // Ответ может прийти несколькими частями, поэтому читаем
+                        // данные до получения завершающего символа CR.
+                        response.Clear();
+                        while (!cancellationToken.IsCancellationRequested)
+                        {
+                            int count = await _serialPort.BaseStream.ReadAsync(
+                                buffer.AsMemory(0, buffer.Length), cancellationToken);
+
+                            if (count == 0)
+                                continue;
+
+                            response.Append(Encoding.ASCII.GetString(buffer, 0, count));
+
+                            int endIndex = response.ToString().IndexOf('\r');
+                            if (endIndex < 0)
+                                continue;
+
+                            string message = response.ToString()[..endIndex].Trim();
+                            _logger.LogDebug("[{Port}] Ответ цифрового датчика: {Response}",
+                                NamePort, message);
+
+                            // Ответ цифрового датчика содержит управляющие байты STX/ETX,
+                            // которые в журнале отображаются как ☻ и ♥. Извлекаем число
+                            // между этими байтами и сохраняем его как вес.
+                            if (TryParseDigitalSensorWeight(message, out decimal weight))
+                            {
+                                _storage.UpdateValue(IdPort, weight);
+                                if (stateDynamic)
+                                {
+                                    // Обработка динамического обновления состояния
+                                    _dynamicWeightCalculator.AddMeasurement(IdPort, weight);
+                                }
+                            }
+                            else
+                            {
+                                _logger.LogWarning(
+                                    "Не удалось преобразовать ответ цифрового датчика в вес: {Response}",
+                                    message);
+                            }
+
+                            break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Отмена является штатным завершением работы приложения.
+                    _logger.LogInformation("Цифровой датчик {Port} остановлен", NamePort);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    _logger.LogDebug(ex, "COM-порт {Port} уже используется", NamePort);
+                    _logger.LogInformation("Порт {Port} используется", NamePort);
+                }
+                catch (IOException ex)
+                {
+                    _logger.LogDebug(ex, "Порт {Port} не найден или недоступен", NamePort);
+                    _logger.LogInformation("Порт {Port} не отвечает", NamePort);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Ошибка COM-порта цифрового датчика: {Port}", NamePort);
+                }
+                finally
+                {
+                    try
+                    {
+                        // Закрываем порт перед следующей попыткой подключения.
+                        if (_serialPort.IsOpen)
+                            _serialPort.Close();
+
+                        if (!cancellationToken.IsCancellationRequested)
+                            await Task.Delay(3000, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        _logger.LogDebug(
+                            "Ожидание повторного подключения отменено для порта {Port}", NamePort);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex,
+                            "Ошибка завершения работы с портом цифрового датчика {Port}", NamePort);
+                    }
+                }
+            }
+        }
+
         private static bool TryParseWeight(
         string message,
          out decimal weight)
@@ -392,6 +517,34 @@ namespace PromVesServer.Service
             return decimal.TryParse(
                 message,
                 NumberStyles.Number,
+                CultureInfo.InvariantCulture,
+                out weight);
+        }
+
+        // Преобразует ответ цифрового датчика в вес.
+        // Пример ответа: \x02  0000000\x03, где \x02 — STX, а \x03 — ETX.
+        // Управляющие символы и пробелы удаляются, после чего из сообщения
+        // извлекается первое целое или дробное числовое значение.
+        private static bool TryParseDigitalSensorWeight(string message, out decimal weight)
+        {
+            weight = 0;
+
+            if (string.IsNullOrWhiteSpace(message))
+                return false;
+
+            string cleanMessage = message
+                .Replace("\u0002", string.Empty)
+                .Replace("\u0003", string.Empty)
+                .Trim();
+
+            Match match = Regex.Match(cleanMessage, @"[-+]?\d+(?:[.,]\d+)?");
+            if (!match.Success)
+                return false;
+
+            string number = match.Value.Replace(',', '.');
+            return decimal.TryParse(
+                number,
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture,
                 out weight);
         }
