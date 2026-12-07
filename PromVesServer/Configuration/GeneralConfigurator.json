@@ -3,6 +3,7 @@
     "Protocol": "St",
     "Board": "None",
     "UseCamera": false,
-    "StateDynamic": true
+    "StateDynamic": true,
+    "Recognition": true
   }
 }

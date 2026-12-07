@@ -457,7 +457,7 @@ namespace PromVesServer.Service
                     // В имени есть UTC-время и порядковый номер. Порядковый номер
                     // предотвращает совпадение имён при сохранении нескольких кадров
                     // в одну миллисекунду.
-                    var fileName = $"{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}_{frameNumber++:D8}.jpg";
+                    var fileName = $"Camera{cameraId}_{frameNumber++:D8}.jpg";
                     var filePath = Path.Combine(cameraPath, fileName);
                     if (!Cv2.ImWrite(filePath, frame))
                     {

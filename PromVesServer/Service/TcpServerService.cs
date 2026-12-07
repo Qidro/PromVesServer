@@ -5,12 +5,14 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using PromVesServer.Models;
 
 namespace PromVesServer.Service
 {
-    //Сервис предназначен для создания TCP серверов: отправка веса (5002),
-    //кода АЦП (5003) и обработка команд видеозаписи и фотографии (5005)
+    // Сервис предназначен для создания TCP серверов: отправка веса (5002),
+    // кода АЦП (5003), результатов динамического взвешивания (5004),
+    // команд видеозаписи и фотографии (5005), а также данных распознавания (5006).
     public class TcpServerService
     {
         // Максимальное время ожидания, за которое камера должна сделать фотографию.
@@ -32,10 +34,32 @@ namespace PromVesServer.Service
         private TcpListener? _listenerPN;
         private TcpListener? _listenerVideo;
         private TcpListener? _listenerDynamicWeight;
+        private TcpListener? _listenerRecognition;
+        private TcpListener? _listenerRecognitionResult;
         private int Port = 5002; // Порт текущих значений обычного взвешивания.
         private int PortPN = 5003; // Порт сервера кодов АЦП.
         private int PortVideo = 5005; // Порт команд видеозаписи и фотографии.
         private int PortDynamicWeight = 5004; // Порт итогов динамического взвешивания.
+        private int PortRecognition = 5006; // Порт входящих данных распознавания.
+        private int PortRecognitionResult = 5007; // Порт отправки данных распознавания.
+
+        // Общий список данных распознавания, полученных от TCP-клиентов.
+        private readonly List<RecognitionData> _recognitionData = [];
+        private readonly object _recognitionDataLock = new();
+
+        // Буфер сообщений для клиента порта 5007. Он сохраняет сообщения,
+        // если клиент подключится позже или временно переподключается.
+        private readonly Channel<RecognitionData> _recognitionResultChannel =
+            Channel.CreateUnbounded<RecognitionData>();
+
+        // Возвращает копию списка, чтобы внешний код не изменял его во время записи.
+        public IReadOnlyList<RecognitionData> GetRecognitionData()
+        {
+            lock (_recognitionDataLock)
+            {
+                return _recognitionData.ToList();
+            }
+        }
         public TcpServerService(
             ILogger<TcpServerService> logger,
             CounterStorageService storage,
@@ -455,6 +479,290 @@ namespace PromVesServer.Service
                 _listenerVideo?.Stop();
                 _listenerVideo = null;
                 _logger.LogInformation("TCP сервер команд видеозаписи остановлен");
+            }
+        }
+
+        // Запускает TCP-сервер приёма данных распознавания на порту 5006.
+        // Каждая строка от клиента должна содержать отдельный JSON-объект
+        // RecognitionData и завершаться символом перевода строки.
+        public async Task StartRecognitionAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                IPAddress ipAddress = GetLocalIPAddress();
+                _listenerRecognition = new TcpListener(ipAddress, PortRecognition);
+                _listenerRecognition.Start();
+
+                _logger.LogInformation(
+                    "TCP сервер распознавания запущен: {ip}:{port}",
+                    ipAddress,
+                    PortRecognition);
+
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        TcpClient client = await _listenerRecognition
+                            .AcceptTcpClientAsync(cancellationToken);
+
+                        await HandleRecognitionClientAsync(client, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Ошибка TCP-сервера распознавания");
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogDebug("Запуск TCP-сервера распознавания отменён");
+            }
+            catch (SocketException ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Не удалось запустить TCP-сервер распознавания на порту {Port}",
+                    PortRecognition);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ошибка запуска TCP-сервера распознавания");
+            }
+            finally
+            {
+                _listenerRecognition?.Stop();
+                _listenerRecognition = null;
+                _logger.LogInformation("TCP сервер распознавания остановлен");
+            }
+        }
+
+        // Запускает TCP-сервер отправки результатов распознавания на порту 5007.
+        // Каждое сообщение, принятое на порту 5006, отправляется клиенту
+        // отдельной JSON-строкой с завершающим символом перевода строки.
+        public async Task StartRecognitionResultAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                IPAddress ipAddress = GetLocalIPAddress();
+                _listenerRecognitionResult = new TcpListener(ipAddress, PortRecognitionResult);
+                _listenerRecognitionResult.Start();
+
+                _logger.LogInformation(
+                    "TCP сервер результатов распознавания запущен: {ip}:{port}",
+                    ipAddress,
+                    PortRecognitionResult);
+
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        TcpClient client = await _listenerRecognitionResult
+                            .AcceptTcpClientAsync(cancellationToken);
+
+                        await HandleRecognitionResultClientAsync(client, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Ошибка TCP-сервера результатов распознавания");
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogDebug("Запуск TCP-сервера результатов распознавания отменён");
+            }
+            catch (SocketException ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Не удалось запустить TCP-сервер результатов распознавания на порту {Port}",
+                    PortRecognitionResult);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ошибка запуска TCP-сервера результатов распознавания");
+            }
+            finally
+            {
+                _listenerRecognitionResult?.Stop();
+                _listenerRecognitionResult = null;
+                _logger.LogInformation("TCP сервер результатов распознавания остановлен");
+            }
+        }
+
+        // Оставляет соединение с клиентом 5007 открытым до его отключения.
+        // Передаёт только новые сообщения из очереди и отправляет Ping
+        // каждые пять секунд, чтобы клиент мог контролировать соединение.
+        private async Task HandleRecognitionResultClientAsync(
+            TcpClient client,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                using NetworkStream stream = client.GetStream();
+
+                // WaitToReadAsync не блокирует поток: задача завершится, когда
+                // в очереди появится хотя бы одно новое RecognitionData.
+                // Результат bool показывает, доступна ли очередь для чтения.
+                // AsTask нужен, чтобы объединить ожидание очереди с ожиданием Ping
+                // через Task.WhenAny ниже.
+                Task<bool> dataTask = _recognitionResultChannel.Reader
+                    .WaitToReadAsync(cancellationToken)
+                    .AsTask();
+
+                // Отдельный таймер завершится через 5 секунд и позволит отправить
+                // Ping, даже если новых данных распознавания пока нет.
+                Task pingTask = Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    // Ждём первое из двух событий: новые данные или время Ping.
+                    // Благодаря этому соединение остаётся открытым и регулярно
+                    // проверяется, даже когда очередь сообщений пуста.
+                    Task completedTask = await Task.WhenAny(dataTask, pingTask);
+
+                    if (completedTask == pingTask)
+                    {
+                        // Запись Ping проверяет, что клиент ещё подключён.
+                        // Если клиент отключился, WriteAsync выбросит исключение,
+                        // после чего обработчик закроет это соединение.
+                        await stream.WriteAsync(
+                            Encoding.UTF8.GetBytes("Ping\n"),
+                            cancellationToken);
+                        await stream.FlushAsync(cancellationToken);
+
+                        // Запускаем новый пятисекундный интервал до следующего Ping.
+                        pingTask = Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                        continue;
+                    }
+
+                    // Значение false означает, что очередь завершена и новых
+                    // сообщений больше не будет.
+                    if (!await dataTask)
+                    {
+                        return;
+                    }
+
+                    // Забираем только новые элементы, которые появились в очереди.
+                    // Уже отправленные элементы повторно клиенту не передаются.
+                    while (_recognitionResultChannel.Reader.TryRead(out RecognitionData? data))
+                    {
+                        string message = JsonSerializer.Serialize(data) + "\n";
+                        byte[] messageBytes = Encoding.UTF8.GetBytes(message);
+                        await stream.WriteAsync(messageBytes, cancellationToken);
+                        await stream.FlushAsync(cancellationToken);
+
+                        _logger.LogInformation(
+                            "Данные распознавания отправлены клиенту 5007: вагон {Number}",
+                            data.Number);
+                    }
+
+                    dataTask = _recognitionResultChannel.Reader
+                        .WaitToReadAsync(cancellationToken)
+                        .AsTask();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogDebug("Отправка данных распознавания остановлена");
+            }
+            catch (IOException ex)
+            {
+                _logger.LogDebug(ex, "Клиент результатов распознавания завершил соединение");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ошибка отправки результатов распознавания");
+            }
+            finally
+            {
+                client.Close();
+            }
+        }
+
+        // Читает построчные JSON-сообщения от одного клиента распознавания.
+        private async Task HandleRecognitionClientAsync(
+            TcpClient client,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                using NetworkStream stream = client.GetStream();
+                using var reader = new StreamReader(
+                    stream,
+                    Encoding.UTF8,
+                    detectEncodingFromByteOrderMarks: false,
+                    bufferSize: 1024,
+                    leaveOpen: false);
+
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    string? line = await reader.ReadLineAsync(cancellationToken);
+                    if (line == null)
+                    {
+                        return;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(line))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        RecognitionData? data = JsonSerializer.Deserialize<RecognitionData>(line);
+                        if (data == null)
+                        {
+                            _logger.LogWarning("Получено пустое сообщение распознавания");
+                            continue;
+                        }
+
+                        lock (_recognitionDataLock)
+                        {
+                            _recognitionData.Add(data);
+                        }
+
+                        // Передаём тот же объект в очередь отправки порта 5007.
+                        _recognitionResultChannel.Writer.TryWrite(data);
+
+                        _logger.LogInformation(
+                            "Получены данные распознавания: вагон {Number}, файл {FileName}, время {PhotoTime}",
+                            data.Number,
+                            data.FileNamePhoto,
+                            data.PhotoTime);
+                    }
+                    catch (JsonException ex)
+                    {
+                        _logger.LogWarning(
+                            ex,
+                            "Получена некорректная строка данных распознавания: {Line}",
+                            line);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogDebug("Приём данных распознавания остановлен");
+            }
+            catch (IOException ex)
+            {
+                _logger.LogDebug(ex, "Клиент распознавания завершил соединение");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Ошибка обработки данных распознавания");
+            }
+            finally
+            {
+                client.Close();
             }
         }
 

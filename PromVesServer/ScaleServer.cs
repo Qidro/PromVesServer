@@ -399,6 +399,13 @@ namespace PromVesServer
             {
                 tasks.Add(tcp.StartVideoAsync(stoppingToken));
             }
+            // Сервер распознавания запускается только при включённом параметре
+            // Recognition в GeneralConfigurator.json.
+            if (resutConfig.Data.Recognition == true)
+            {
+                tasks.Add(tcp.StartRecognitionAsync(stoppingToken));
+                tasks.Add(tcp.StartRecognitionResultAsync(stoppingToken));
+            }
 
             //отдельный логер для класса FileService
             var readerLoggerFileService = _loggerFactory.CreateLogger<FileService>();
