@@ -348,6 +348,88 @@ namespace PromVesServer.Service
 
         }
 
+        // Получает настройки физических COM-портов и количество цифровых датчиков
+        // на каждом порту из ConfigDigitalSensor.json.
+        public async Task<ServiceResult<List<DigitalSensorPortSettingsModel>>> GetDigitalSensorSettingAsync()
+        {
+            // Имя и путь файла конфигурации цифровых датчиков.
+            const string fileName = "ConfigDigitalSensor.json";
+            string filePath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Configuration",
+                fileName);
+
+            try
+            {
+                // Асинхронно читаем JSON-файл из каталога Configuration.
+                string json = await File.ReadAllTextAsync(filePath);
+
+                // В JSON параметры Parity, StopBits и Handshake записаны строками.
+                var options = new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                };
+                options.Converters.Add(new JsonStringEnumConverter());
+
+                // Преобразуем JSON в список физических COM-портов.
+                SerialPortsDigitalSensor config =
+                    JsonSerializer.Deserialize<SerialPortsDigitalSensor>(json, options)
+                    ?? new SerialPortsDigitalSensor();
+
+                // Пустой список портов не позволяет запустить опрос датчиков.
+                if (config.Settings.Count == 0)
+                {
+                    throw new InvalidDataException(
+                        $"В файле {fileName} отсутствует список SerialPortsDigitalSensor");
+                }
+
+                _logger.LogInformation(
+                    "Конфигурация цифровых датчиков загружена. Количество COM-портов: {PortCount}",
+                    config.Settings.Count);
+
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>
+                    .Ok(config.Settings);
+            }
+            catch (FileNotFoundException ex)
+            {
+                _logger.LogError(ex, "Файл конфигурации цифровых датчиков не найден: {FilePath}", filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                _logger.LogError(ex, "Нет доступа к файлу конфигурации цифровых датчиков: {FilePath}", filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+            catch (DirectoryNotFoundException ex)
+            {
+                _logger.LogError(ex, "Каталог конфигурации цифровых датчиков не найден: {FilePath}", filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+            catch (IOException ex)
+            {
+                _logger.LogError(ex, "Ошибка чтения конфигурации цифровых датчиков: {FilePath}", filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "Некорректный JSON в конфигурации цифровых датчиков: {FilePath}", filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+            catch (InvalidDataException ex)
+            {
+                _logger.LogError(ex, "Некорректные данные конфигурации цифровых датчиков: {FilePath}", filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Непредвиденная ошибка загрузки конфигурации цифровых датчиков: {FilePath}",
+                    filePath);
+                return ServiceResult<List<DigitalSensorPortSettingsModel>>.Fail(ex.Message);
+            }
+        }
+
         // Получает настройки COM-порта, предназначенного для PN-протокола.
         // Метод возвращает список, хотя текущая конфигурация содержит один PN-порт,
         // чтобы формат был единообразным с другими конфигурациями приложения.

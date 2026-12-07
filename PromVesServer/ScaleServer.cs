@@ -53,9 +53,6 @@ namespace PromVesServer
         }
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-           
-
-
             //сохраняем конфигурацию каждого com порта
             var ports = _configuration
             .GetSection("SerialPorts")
@@ -75,6 +72,10 @@ namespace PromVesServer
                 //resutConfig.Data.Protocol = "St";
                 //resutConfig.Data.Board = "YHLBoard";
             }
+            //получение коэффициента динамического взвешивания из файла конфигурации 
+            //сохранение его в DynamicWeightCalculator
+            var dynamicCoefficient = _configuratorService.LoadDynamicCoefficient();
+            _dynamicWeightCalculator.SetDynamicCoefficient(dynamicCoefficient);
             if (resutConfig.Data.Board == "YHLBoard")
             {
                 if (resutConfigBoard.Success == true)
@@ -127,6 +128,12 @@ namespace PromVesServer
             //проверяем заданные параметры
             if (resutConfig.Data.Protocol == "St" || resutConfig.Data.Protocol == "ModbusRtu")
             {
+                // Набор поддерживаемых сторон определяется выбранным протоколом
+                // и фактическими портами из ConfigPort.json.
+                _railcarWeightAggregator.InitializeSupportedPortIds(
+                    resutConfig.Data.Protocol,
+                    ports.Select(port => port.Id));
+
                 // Передаём агрегатору только реально настроенные COM-порты.
                 // Остальные боковые стороны вагона будут иметь вес 0.
                 _railcarWeightAggregator.SetActivePorts(ports.Select(port => port.Id));
@@ -244,24 +251,47 @@ namespace PromVesServer
             }
             else if (resutConfig.Data.Protocol == "DigitalSensor") //для цифровых датчиков
             {
-                // Передаём агрегатору только реально настроенные COM-порты.
-                // Остальные боковые стороны вагона будут иметь вес 0.
-                _railcarWeightAggregator.SetActivePorts(ports.Select(port => port.Id));
+                var digitalSettingsResult =
+                    await _configuratorService.GetDigitalSensorSettingAsync();
 
-                //перебираем ports с конфигурациями com портов 
-                foreach (var port in ports)
+                if (!digitalSettingsResult.Success || digitalSettingsResult.Data == null)
                 {
-                    _logger.LogDebug("Записываем com порт");
-                    //создаем для каждого обьекта свой logger
+                    _logger.LogError(
+                        "Произошла ошибка получения конфигурации цифровых датчиков, причина: {Message}",
+                        digitalSettingsResult.Message);
+                    _hostApplicationLifetime.StopApplication();
+                    return;
+                }
+
+                var digitalSettings = digitalSettingsResult.Data;
+                int quantity = digitalSettings[0].Quantity;
+                if (quantity < 1 ||
+                    digitalSettings.Any(setting => setting.Quantity != quantity))
+                {
+                    _logger.LogError(
+                        "Некорректное количество цифровых датчиков. Для всех портов Quantity должен быть одинаковым и больше нуля");
+                    _hostApplicationLifetime.StopApplication();
+                    return;
+                }
+
+                // Quantity задаёт логические датчики, а не физические COM-порты.
+                _railcarWeightAggregator.InitializeSupportedPortIds(
+                    resutConfig.Data.Protocol,
+                    Enumerable.Empty<int>(),
+                    quantity);
+                _railcarWeightAggregator.SetActiveSensorCount(quantity);
+
+                foreach (var setting in digitalSettings)
+                {
+                    _logger.LogDebug("Записываем COM-порт цифровых датчиков {Port}", setting.PortName);
                     var readerLogger = _loggerFactory.CreateLogger<ComPortService>();
 
-                    var _comPortService = new ComPortService(port,
+                    var _comPortService = new ComPortService(setting,
                         readerLogger,
                         _storage,
-                        resutConfig.Data.Protocol == "DigitalSensor",
+                        false,
                         _dynamicWeightCalculator);
 
-                    //создание нового компонента в List
                     tasks.Add(
                         _comPortService.ReadDigitalSensorAsync(stoppingToken, resutConfig.Data.StateDynamic));
                 }

@@ -1,8 +1,8 @@
 {
   "GeneralConfigurator": {
-    "Protocol": "DigitalSensor",
+    "Protocol": "St",
     "Board": "None",
     "UseCamera": false,
-    "StateDynamic": false
+    "StateDynamic": true
   }
 }

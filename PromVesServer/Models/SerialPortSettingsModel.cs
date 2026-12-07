@@ -36,4 +36,18 @@ namespace PromVesServer.Models
         [JsonPropertyName("SerialPortsPN")]
         public List<SerialPortSettingsModel> SerialPortPNSetting { get; set; } = new();
     }
+
+    // Настройки физического COM-порта с цифровыми датчиками.
+    public class DigitalSensorPortSettingsModel : SerialPortSettingsModel
+    {
+        // Количество цифровых датчиков, подключённых к этому COM-порту.
+        public int Quantity { get; set; }
+    }
+
+    // Корневой объект файла ConfigDigitalSensor.json.
+    public class SerialPortsDigitalSensor
+    {
+        [JsonPropertyName("SerialPortsDigitalSensor")]
+        public List<DigitalSensorPortSettingsModel> Settings { get; set; } = new();
+    }
 }

@@ -50,8 +50,12 @@
     <CopyToOutputDirectory>Always</CopyToOutputDirectory>
   </Content>
 
+  <Content Update="Configuration\ConfigDigitalSensor.json">
+    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+  </Content>
+
   <Content Update="Configuration\ConfigDynamic.json">
-    <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
   </Content>
 </ItemGroup>
 </Project>

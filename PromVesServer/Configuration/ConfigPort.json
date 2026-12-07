@@ -3,12 +3,22 @@
     {
       "Id": 1,
       "PortName": "COM7",
-      "BaudRate": 19200,
+      "BaudRate": 115200,
       "DataBits": 8,
       "Parity": "None",
       "StopBits": "One",
       "Handshake": "None",
-      "slaveAddress": 1
+      "slaveAddress": 4
+    },
+    {
+      "Id": 2,
+      "PortName": "COM9",
+      "BaudRate": 115200,
+      "DataBits": 8,
+      "Parity": "None",
+      "StopBits": "One",
+      "Handshake": "None",
+      "slaveAddress": 2
     }
   ]
 }

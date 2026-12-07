@@ -29,7 +29,11 @@ namespace PromVesServer.Service
         //ялвяется ли это протоколом ModbusRtu
         private readonly bool _modbusRtu;
 
+        // Калькулятор динамического взвешивания для цифровых датчиков.
         private readonly DynamicWeightCalculator _dynamicWeightCalculator;
+
+        // Количество логических датчиков на одном физическом COM-порту.
+        private readonly int _sensorQuantity;
         //private readonly StringBuilder _buffer = new();
         public ComPortService(SerialPortSettingsModel settings, ILogger<ComPortService> logger, CounterStorageService storage, bool modbusRtu, DynamicWeightCalculator dynamicWeightCalculator)
         {
@@ -53,6 +57,12 @@ namespace PromVesServer.Service
             _storage = storage;
             _modbusRtu = modbusRtu;
             _dynamicWeightCalculator = dynamicWeightCalculator;
+
+            // Для цифрового датчика Quantity задаётся отдельной моделью.
+            // Для остальных протоколов используется один логический порт.
+            _sensorQuantity = settings is DigitalSensorPortSettingsModel digitalSettings
+                ? digitalSettings.Quantity
+                : 1;
             //инициализация первых данных
             _storage.InitPort(IdPort);
             _logger.LogDebug(
@@ -65,7 +75,9 @@ namespace PromVesServer.Service
             var factory = new ModbusFactory();
             var master = factory.CreateRtuMaster(adapter);
             //бесконечный цикл, если будет ошибка возникает - переподключаемся к com порту
-            while (!cancellationToken.IsCancellationRequested)
+                    // Один физический порт последовательно обслуживает все
+                    // логические датчики от 1 до Quantity.
+                    while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
@@ -366,16 +378,10 @@ namespace PromVesServer.Service
             }
         }
 
-        // Открывает COM-порт и постоянно запрашивает значение цифрового датчика
-        // командой VALxx до остановки приложения.
-        // Для адресов 1–9 используется формат VAL01–VAL09, для адресов 10 и выше — VAL10 и т.д.
+        // Открывает COM-порт и постоянно запрашивает значения всех цифровых
+        // датчиков, подключённых к нему. Адреса датчиков идут от 1 до Quantity.
         public async Task ReadDigitalSensorAsync(CancellationToken cancellationToken, bool stateDynamic)
         {
-            // Формат адреса всегда содержит минимум две цифры:
-            // IdSlave=1 -> VAL01, IdSlave=10 -> VAL10.
-            string command = $"VAL{IdSlave:D2}\r";
-            byte[] commandBytes = Encoding.ASCII.GetBytes(command);
-
             //При ошибке COM-порта внешний цикл закрывает порт, ждёт и пытается
             //подключится повторно
             while (!cancellationToken.IsCancellationRequested)
@@ -388,51 +394,36 @@ namespace PromVesServer.Service
                     _serialPort.Open();
                     _logger.LogInformation("Подключили цифровой датчик {Port}", NamePort);
 
-                    byte[] buffer = new byte[256];
-                    var response = new StringBuilder();
-
-                    // Пока приложение работает, постоянно отправляем запросы
-                    // и обрабатываем ответы цифрового датчика.
                     while (!cancellationToken.IsCancellationRequested)
                     {
-                        // Отправляем команду в ASCII-кодировке.
-                        await _serialPort.BaseStream.WriteAsync(commandBytes, cancellationToken);
-                        await _serialPort.BaseStream.FlushAsync(cancellationToken);
-
-                        _logger.LogDebug("[{Port}] Отправлена команда цифровому датчику: {Command}",
-                            NamePort, command.Replace("\r", "\\r"));
-
-                        // Ответ может прийти несколькими частями, поэтому читаем
-                        // данные до получения завершающего символа CR.
-                        response.Clear();
-                        while (!cancellationToken.IsCancellationRequested)
+                        for (int sensorId = 1;
+                             sensorId <= _sensorQuantity && !cancellationToken.IsCancellationRequested;
+                             sensorId++)
                         {
-                            int count = await _serialPort.BaseStream.ReadAsync(
-                                buffer.AsMemory(0, buffer.Length), cancellationToken);
+                            string command = $"VAL{sensorId:D2}\r";
+                            byte[] commandBytes = Encoding.ASCII.GetBytes(command);
 
-                            if (count == 0)
-                                continue;
+                            // Запрашиваем показание конкретного датчика.
+                            await _serialPort.BaseStream.WriteAsync(commandBytes, cancellationToken);
+                            await _serialPort.BaseStream.FlushAsync(cancellationToken);
 
-                            response.Append(Encoding.ASCII.GetString(buffer, 0, count));
+                            _logger.LogDebug("[{Port}] Отправлена команда датчику {SensorId}: {Command}",
+                                NamePort, sensorId, command.Replace("\r", "\\r"));
 
-                            int endIndex = response.ToString().IndexOf('\r');
-                            if (endIndex < 0)
-                                continue;
+                            // Ответ может прийти несколькими частями, поэтому
+                            // читаем поток до завершающего символа CR.
+                            string message = await ReadDigitalSensorResponseAsync(cancellationToken);
+                            _logger.LogDebug("[{Port}] Ответ датчика {SensorId}: {Response}",
+                                NamePort, sensorId, message);
 
-                            string message = response.ToString()[..endIndex].Trim();
-                            _logger.LogDebug("[{Port}] Ответ цифрового датчика: {Response}",
-                                NamePort, message);
-
-                            // Ответ цифрового датчика содержит управляющие байты STX/ETX,
-                            // которые в журнале отображаются как ☻ и ♥. Извлекаем число
-                            // между этими байтами и сохраняем его как вес.
                             if (TryParseDigitalSensorWeight(message, out decimal weight))
                             {
-                                _storage.UpdateValue(IdPort, weight);
+                                // SensorId используется как логический идентификатор
+                                // стороны вагона в хранилище и агрегаторе.
+                                _storage.UpdateValue(sensorId, weight);
                                 if (stateDynamic)
                                 {
-                                    // Обработка динамического обновления состояния
-                                    _dynamicWeightCalculator.AddMeasurement(IdPort, weight);
+                                    _dynamicWeightCalculator.AddMeasurement(sensorId, weight);
                                 }
                             }
                             else
@@ -442,7 +433,6 @@ namespace PromVesServer.Service
                                     message);
                             }
 
-                            break;
                         }
                     }
                 }
@@ -488,6 +478,31 @@ namespace PromVesServer.Service
                     }
                 }
             }
+        }
+
+        // Читает ответ цифрового датчика до символа CR.
+        // Метод учитывает, что один ответ может быть разделён на несколько чтений.
+        private async Task<string> ReadDigitalSensorResponseAsync(CancellationToken cancellationToken)
+        {
+            byte[] buffer = new byte[256];
+            var response = new StringBuilder();
+
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                int count = await _serialPort.BaseStream.ReadAsync(
+                    buffer.AsMemory(0, buffer.Length), cancellationToken);
+
+                if (count == 0)
+                    continue;
+
+                // Добавляем очередную часть ответа и проверяем наличие конца сообщения.
+                response.Append(Encoding.ASCII.GetString(buffer, 0, count));
+                int endIndex = response.ToString().IndexOf('\r');
+                if (endIndex >= 0)
+                    return response.ToString()[..endIndex].Trim();
+            }
+
+            return string.Empty;
         }
 
         private static bool TryParseWeight(
