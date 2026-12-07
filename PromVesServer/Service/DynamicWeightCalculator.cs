@@ -111,7 +111,7 @@ namespace PromVesServer.Service
         /// Используется только в состоянии Waiting.
         /// </summary>
         private readonly decimal _baselineAlpha;
-        private readonly decimal _dynamicCoefficient;
+        private decimal _dynamicCoefficient = 1m;
 
 
         // -------------------------------------------------
@@ -132,7 +132,6 @@ namespace PromVesServer.Service
 
         public DynamicWeightCalculator(
             ILogger<DynamicWeightCalculator> logger,
-            IConfiguration configuration,
             decimal startThreshold = 2500m,
             decimal endThreshold = 1000m,
             int endDelayMs = 300,
@@ -140,9 +139,6 @@ namespace PromVesServer.Service
             decimal baselineAlpha = 0.01m)
         {
             _logger = logger;
-            _dynamicCoefficient = configuration.GetValue<decimal>(
-                "DynamicSetting:0:DynamicCoefficient",
-                1m);
             _startThreshold = startThreshold;
 
             _endThreshold = endThreshold;
@@ -153,6 +149,11 @@ namespace PromVesServer.Service
                 TimeSpan.FromMilliseconds(minWeighingTimeMs);
 
             _baselineAlpha = baselineAlpha;
+        }
+
+        public void SetDynamicCoefficient(decimal coefficient)
+        {
+            _dynamicCoefficient = coefficient;
         }
 
 

@@ -34,7 +34,7 @@
     <CopyToOutputDirectory>Always</CopyToOutputDirectory>
   </Content>
 
-  <Content Update="Configuration\ConfigÑalibration.json">
+  <Content Update="Configuration\Configï¿½alibration.json">
     <CopyToOutputDirectory>Always</CopyToOutputDirectory>
   </Content>
 
@@ -51,7 +51,7 @@
   </Content>
 
   <Content Update="Configuration\ConfigDynamic.json">
-    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    <CopyToOutputDirectory>Never</CopyToOutputDirectory>
   </Content>
 </ItemGroup>
 </Project>

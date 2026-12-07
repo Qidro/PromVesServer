@@ -16,6 +16,86 @@ namespace PromVesServer.Service
         {
             _logger = logger;
         }
+
+        /// <summary>
+        /// Загружает коэффициент динамического взвешивания из ConfigDynamic.json.
+        /// При отсутствии или повреждении файла возвращает коэффициент 1.
+        /// </summary>
+        public decimal LoadDynamicCoefficient()
+        {
+            // Все конфигурационные файлы хранятся в каталоге Configuration.
+            string filePath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Configuration",
+                "ConfigDynamic.json");
+
+            try
+            {
+                // Проверяем наличие файла до попытки чтения.
+                if (!File.Exists(filePath))
+                {
+                    throw new FileNotFoundException(
+                        $"Файл конфигурации не найден: {filePath}",
+                        filePath);
+                }
+
+                // Читаем и разбираем JSON-файл конфигурации.
+                using var document = JsonDocument.Parse(File.ReadAllText(filePath));
+                var settings = document.RootElement.GetProperty("DynamicSetting");
+
+                // В файле должна присутствовать непустая секция DynamicSetting.
+                if (settings.ValueKind != JsonValueKind.Array || settings.GetArrayLength() == 0)
+                {
+                    throw new InvalidDataException(
+                        $"В файле конфигурации отсутствует непустая секция DynamicSetting: {filePath}");
+                }
+
+                // Используем коэффициент из первого элемента секции.
+                var coefficient = settings[0].GetProperty("DynamicCoefficient").GetDecimal();
+                _logger.LogInformation("Коэффициент динамического взвешивания загружен: {Coefficient}", coefficient);
+                return coefficient;
+            }
+            catch (FileNotFoundException ex)
+            {
+                _logger.LogError($"Файл не найден {filePath}: {ex.Message}");
+                return 1m;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                _logger.LogError(
+                    $"Нет доступа к файлу конфигурации {filePath}: {ex.Message}");
+                return 1m;
+            }
+            catch (DirectoryNotFoundException ex)
+            {
+                _logger.LogError(
+                    $"Директория не найдена {filePath}: {ex.Message}");
+                return 1m;
+            }
+            catch (IOException ex)
+            {
+                _logger.LogError(
+                    $"Ошибка ввода-вывода при работе с файлом {filePath}: {ex.Message}");
+                return 1m;
+            }
+            catch (InvalidDataException ex)
+            {
+                _logger.LogError(
+                    $"Некорректные данные конфигурации {filePath}: {ex.Message}");
+                return 1m;
+            }
+            catch (Exception ex)
+            {
+                // При любой непредвиденной ошибке сохраняем работоспособность
+                // сервиса и используем нейтральный коэффициент 1.
+                _logger.LogError(
+                    ex,
+                    "Не удалось открыть конфигурацию динамического коэффициента {FilePath}. Используется коэффициент 1",
+                    filePath);
+                return 1m;
+            }
+        }
+
         //получение глпаной конфигурации
         public ServiceResult<GeneralConfiguratorModel> GetConfigProtocol()
         {

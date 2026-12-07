@@ -53,6 +53,9 @@ namespace PromVesServer
         }
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+           
+
+
             //сохраняем конфигурацию каждого com порта
             var ports = _configuration
             .GetSection("SerialPorts")
@@ -384,5 +387,6 @@ namespace PromVesServer
             //    await Task.Delay(1000, stoppingToken);
             //}
         }
+
     }
 }
