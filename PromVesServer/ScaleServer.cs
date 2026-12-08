@@ -394,8 +394,9 @@ namespace PromVesServer
             {
                 tasks.Add(tcp.StartDynamicWeightAsync(stoppingToken));
             }
-            //сервер команд видеозаписи на порту 5005
-            if (resutConfig.Data.UseCamera == true)
+            // Сервер команд на порту 5005 используется для видеозаписи,
+            // фотографий и управления приложением распознавания вагонов.
+            if (resutConfig.Data.UseCamera == true || resutConfig.Data.Recognition == true)
             {
                 tasks.Add(tcp.StartVideoAsync(stoppingToken));
             }

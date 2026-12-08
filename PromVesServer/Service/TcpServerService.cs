@@ -38,10 +38,16 @@ namespace PromVesServer.Service
         private TcpListener? _listenerRecognitionResult;
         private int Port = 5002; // Порт текущих значений обычного взвешивания.
         private int PortPN = 5003; // Порт сервера кодов АЦП.
-        private int PortVideo = 5005; // Порт команд видеозаписи и фотографии.
+        private int PortVideo = 5005; // Порт команд видеозаписи, фотографии и распознавания.
         private int PortDynamicWeight = 5004; // Порт итогов динамического взвешивания.
         private int PortRecognition = 5006; // Порт входящих данных распознавания.
         private int PortRecognitionResult = 5007; // Порт отправки данных распознавания.
+
+        // Путь к приложению распознавания вагонов, которым управляет порт 5005.
+        private const string RecognitionWagonPath =
+            @"C:\PromVesNew\PromVesRecognitionWagon\Wagon.exe";
+        private readonly SemaphoreSlim _recognitionWagonLock = new(1, 1);
+        private Process? _recognitionWagonProcess;
 
         // Общий список данных распознавания, полученных от TCP-клиентов.
         private readonly List<RecognitionData> _recognitionData = [];
@@ -476,6 +482,9 @@ namespace PromVesServer.Service
             }
             finally
             {
+                // При остановке TCP-сервера также завершаем запущенное приложение
+                // распознавания, чтобы не оставить его работать отдельно.
+                await StopRecognitionWagonAsync(CancellationToken.None);
                 _listenerVideo?.Stop();
                 _listenerVideo = null;
                 _logger.LogInformation("TCP сервер команд видеозаписи остановлен");
@@ -807,6 +816,16 @@ namespace PromVesServer.Service
                         _cameraStatusVideo.CameraRun = false;
                         _logger.LogInformation("Получена команда EndCapture. Запись камеры остановлена");
                     }
+                    else if (string.Equals(command, "StartRecognitionWagon", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string response = await StartRecognitionWagonAsync();
+                        await SendVideoCommandResponseAsync(stream, response, cancellationToken);
+                    }
+                    else if (string.Equals(command, "StopRecognitionWagon", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string response = await StopRecognitionWagonAsync(cancellationToken);
+                        await SendVideoCommandResponseAsync(stream, response, cancellationToken);
+                    }
                     else
                     {
                         _logger.LogWarning("Неизвестная команда видеозаписи: {Command}", command);
@@ -829,6 +848,121 @@ namespace PromVesServer.Service
             finally
             {
                 client.Close();
+            }
+        }
+
+        // Отправляет клиенту результат выполнения команды управления Wagon.exe.
+        // Каждая команда-ответ передаётся отдельной строкой.
+        private static async Task SendVideoCommandResponseAsync(
+            NetworkStream stream,
+            string response,
+            CancellationToken cancellationToken)
+        {
+            byte[] responseBytes = Encoding.UTF8.GetBytes(response + "\n");
+            await stream.WriteAsync(responseBytes, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+        }
+
+        // Запускает приложение распознавания вагонов по команде StartRecognitionWagon.
+        // Повторная команда не создаёт второй экземпляр приложения.
+        private async Task<string> StartRecognitionWagonAsync()
+        {
+            await _recognitionWagonLock.WaitAsync();
+            try
+            {
+                if (_recognitionWagonProcess != null && !_recognitionWagonProcess.HasExited)
+                {
+                    _logger.LogInformation("Приложение распознавания вагонов уже запущено");
+                    return "RecognitionWagonAlreadyRunning";
+                }
+
+                if (!File.Exists(RecognitionWagonPath))
+                {
+                    _logger.LogError(
+                        "Приложение распознавания вагонов не найдено: {Path}",
+                        RecognitionWagonPath);
+                    return "RecognitionWagonStartFailed";
+                }
+
+                try
+                {
+                    _recognitionWagonProcess = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = RecognitionWagonPath,
+                        WorkingDirectory = Path.GetDirectoryName(RecognitionWagonPath)!,
+                        UseShellExecute = true
+                    });
+
+                    _logger.LogInformation(
+                        "Приложение распознавания вагонов запущено: {Path}",
+                        RecognitionWagonPath);
+                    return "RecognitionWagonStarted";
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(
+                        ex,
+                        "Не удалось запустить приложение распознавания вагонов: {Path}",
+                        RecognitionWagonPath);
+                    _recognitionWagonProcess?.Dispose();
+                    _recognitionWagonProcess = null;
+                    return "RecognitionWagonStartFailed";
+                }
+            }
+            finally
+            {
+                _recognitionWagonLock.Release();
+            }
+        }
+
+        // Останавливает приложение распознавания вагонов по команде
+        // StopRecognitionWagon или при остановке TCP-сервера.
+        private async Task<string> StopRecognitionWagonAsync(CancellationToken cancellationToken)
+        {
+            await _recognitionWagonLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (_recognitionWagonProcess == null)
+                {
+                    _logger.LogInformation("Приложение распознавания вагонов не запущено");
+                    return "RecognitionWagonNotRunning";
+                }
+
+                Process process = _recognitionWagonProcess;
+                _recognitionWagonProcess = null;
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.CloseMainWindow();
+
+                        Task exitTask = process.WaitForExitAsync(cancellationToken);
+                        Task timeoutTask = Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                        if (await Task.WhenAny(exitTask, timeoutTask) != exitTask)
+                        {
+                            _logger.LogWarning(
+                                "Приложение распознавания не завершилось штатно. Выполняется принудительная остановка");
+                            process.Kill(entireProcessTree: true);
+                            await process.WaitForExitAsync(cancellationToken);
+                        }
+                    }
+
+                    _logger.LogInformation("Приложение распознавания вагонов остановлено");
+                    return "RecognitionWagonStopped";
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Не удалось остановить приложение распознавания вагонов");
+                    return "RecognitionWagonStopFailed";
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+            finally
+            {
+                _recognitionWagonLock.Release();
             }
         }
 
