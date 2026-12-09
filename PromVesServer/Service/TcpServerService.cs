@@ -52,7 +52,8 @@ namespace PromVesServer.Service
         // Общий список данных распознавания, полученных от TCP-клиентов.
         private readonly List<RecognitionData> _recognitionData = [];
         private readonly object _recognitionDataLock = new();
-
+        //протокол
+        private readonly string _protocol;
         // Буфер сообщений для клиента порта 5007. Он сохраняет сообщения,
         // если клиент подключится позже или временно переподключается.
         private readonly Channel<RecognitionData> _recognitionResultChannel =
@@ -72,7 +73,8 @@ namespace PromVesServer.Service
             CounterStoragePNService storageCalibration,
             CameraStatusVideo cameraStatusVideo,
             CameraStatusPhoto cameraStatusPhoto,
-            RailcarWeightStorageService railcarWeightStorage)
+            RailcarWeightStorageService railcarWeightStorage,
+            string protocol)
         { 
             _logger = logger;
             _storage = storage;
@@ -80,6 +82,7 @@ namespace PromVesServer.Service
             _cameraStatusVideo = cameraStatusVideo;
             _cameraStatusPhoto = cameraStatusPhoto;
             _railcarWeightStorage = railcarWeightStorage;
+            _protocol = protocol;
         }
         //запуск сервера отправки данных веса на клиент
         public async Task StartAsync(CancellationToken cancellationToken)
@@ -141,14 +144,28 @@ namespace PromVesServer.Service
 
                 while (!cancellationToken.IsCancellationRequested)
                 {
-                    // Формируем строку с текущим весом и отправляем её клиенту.
-                    byte[] buffer = Encoding.UTF8.GetBytes(_storage.GetMessage() + "\n");
+                    if (_protocol == "DigitalSensor")
+                    {
+                        // Формируем строку с текущим весом и отправляем её клиенту.
+                        byte[] buffer = Encoding.UTF8.GetBytes(_storage.GetDigitalSensorMessage() + "\n");
 
-                    await stream.WriteAsync(buffer, cancellationToken);
+                        await stream.WriteAsync(buffer, cancellationToken);
 
-                    //_logger.LogInformation("Сообщение отправлено");
+                        //_logger.LogInformation("Сообщение отправлено");
 
-                    await Task.Delay(200, cancellationToken);
+                        await Task.Delay(200, cancellationToken);
+                    }
+                    else 
+                    {
+                        // Формируем строку с текущим весом и отправляем её клиенту.
+                        byte[] buffer = Encoding.UTF8.GetBytes(_storage.GetMessage() + "\n");
+
+                        await stream.WriteAsync(buffer, cancellationToken);
+
+                        //_logger.LogInformation("Сообщение отправлено");
+
+                        await Task.Delay(200, cancellationToken);
+                    }
                 }
                 
             }
@@ -804,16 +821,19 @@ namespace PromVesServer.Service
                     {
                         // singleton, поэтому изменение сразу видно CameraCaptureService
                         _cameraStatusVideo.CameraRun = true;
+                        _cameraStatusPhoto.CaptureRun = true;
                         // сбрасываем имя прошлой записи, чтобы не отправить устаревшее
                         _cameraStatusVideo.CurrentVideoFileName = null;
 
                         _logger.LogInformation("Получена команда StartCapture. Запись камеры разрешена");
 
-                        await SendVideoFileNameOnceAsync(stream, cancellationToken);
+                        _= SendVideoFileNameOnceAsync(stream, cancellationToken);
                     }
                     else if (string.Equals(command, "EndCapture", StringComparison.OrdinalIgnoreCase))
                     {
                         _cameraStatusVideo.CameraRun = false;
+                        _cameraStatusPhoto.CaptureRun = false;
+                        string response = await StopRecognitionWagonAsync(cancellationToken);
                         _logger.LogInformation("Получена команда EndCapture. Запись камеры остановлена");
                     }
                     else if (string.Equals(command, "StartRecognitionWagon", StringComparison.OrdinalIgnoreCase))

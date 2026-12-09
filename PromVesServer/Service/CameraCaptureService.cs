@@ -300,7 +300,8 @@ namespace PromVesServer.Service
         public async Task CaptureCameraAsync(
             CameraSettingsModel camera,
             int cameraId,
-            CancellationToken stoppingToken)
+            CancellationToken stoppingToken,
+            CameraStatusPhoto cameraStatusPhoto)
         {
             // У каждой камеры свой каталог: Camera{id}. Идентификатор берётся
             // из ConfigCameras.json и не зависит от позиции в массиве cameras.
@@ -311,6 +312,16 @@ namespace PromVesServer.Service
             {
                 try
                 {
+                    while (!cameraStatusPhoto.CaptureRun && !stoppingToken.IsCancellationRequested)
+                    {
+                        await Task.Delay(100, stoppingToken);
+                    }
+
+                    if (stoppingToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
                     // VideoCapture использует FFmpeg внутри OpenCvSharp для декодирования
                     // RTSP-потока. using гарантирует освобождение нативных ресурсов.
                     using var capture = new VideoCapture(camera.GetRtspUrl(), VideoCaptureAPIs.FFMPEG);
@@ -324,7 +335,12 @@ namespace PromVesServer.Service
                     }
 
                     _logger.LogInformation("Подключение к камере {CameraId} ({Ip}) установлено", cameraId, camera.Ip);
-                    await CaptureFramesAsync(capture, cameraPath, cameraId, stoppingToken);
+                    await CaptureFramesAsync(
+                        capture,
+                        cameraPath,
+                        cameraId,
+                        stoppingToken,
+                        cameraStatusPhoto);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -344,7 +360,8 @@ namespace PromVesServer.Service
         // после короткой задержки, чтобы каталог не перестал очищаться навсегда.
         public async Task CleanupOldPhotosAsync(
             int cameraId,
-            CancellationToken stoppingToken)
+            CancellationToken stoppingToken,
+            CameraStatusPhoto cameraStatusPhoto)
         {
             // Каталог камеры совпадает с каталогом, который используется
             // CaptureCameraAsync. Поэтому очистка удаляет только файлы своей камеры.
@@ -354,9 +371,24 @@ namespace PromVesServer.Service
             {
                 try
                 {
+                    while (!cameraStatusPhoto.CaptureRun && !stoppingToken.IsCancellationRequested)
+                    {
+                        await Task.Delay(100, stoppingToken);
+                    }
+
+                    if (stoppingToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
                     // Длительная задержка не блокирует поток: задача освобождает поток
                     // до момента следующего запуска очистки.
                     await Task.Delay(TimeSpan.FromMinutes(CleanupIntervalMinutes), stoppingToken);
+
+                    if (!cameraStatusPhoto.CaptureRun)
+                    {
+                        continue;
+                    }
 
                     var expirationTime = DateTime.UtcNow - PhotoLifetime;
                     var deletedFiles = 0;
@@ -435,7 +467,8 @@ namespace PromVesServer.Service
             VideoCapture capture,
             string cameraPath,
             int cameraId,
-            CancellationToken stoppingToken)
+            CancellationToken stoppingToken,
+            CameraStatusPhoto cameraStatusPhoto)
         {
             // Mat хранит текущий кадр в нативной памяти OpenCV и должен быть освобождён.
             using var frame = new Mat();
@@ -443,7 +476,7 @@ namespace PromVesServer.Service
             var nextSaveTime = Stopwatch.GetTimestamp();
             var saveIntervalTicks = Stopwatch.Frequency * CaptureIntervalMilliseconds / 1000;
 
-            while (!stoppingToken.IsCancellationRequested)
+            while (cameraStatusPhoto.CaptureRun && !stoppingToken.IsCancellationRequested)
             {
                 // Кадр нужно читать постоянно. Если читать поток только раз в 250 мс,
                 // RTSP-буфер накопит старые кадры и изображение начнёт отставать.
@@ -467,6 +500,7 @@ namespace PromVesServer.Service
                     // Сохраняем один кадр раз в 250 мс, но до этого момента продолжаем
                     // читать поток, поэтому сохраняемый кадр остаётся свежим.
                     nextSaveTime = Stopwatch.GetTimestamp() + saveIntervalTicks;
+                    //await Task.Delay(1000);
                 }
             }
         }

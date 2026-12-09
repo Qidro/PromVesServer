@@ -354,7 +354,8 @@ namespace PromVesServer
                          () => _cameraCaptureService.CaptureCameraAsync(
                          camera,
                          camera.Id,
-                        stoppingToken),
+                         stoppingToken,
+                         _cameraStatusPhoto),
                          stoppingToken));
                         // Очистка запускается отдельно от захвата. Даже если камера
                         // временно недоступна, её каталог продолжит очищаться.
@@ -363,7 +364,8 @@ namespace PromVesServer
                         tasks.Add(Task.Run(
                             () => _cameraCaptureService.CleanupOldPhotosAsync(
                                 camera.Id,
-                                stoppingToken),
+                                stoppingToken,
+                                _cameraStatusPhoto),
                             stoppingToken));
                     }
                 }
@@ -381,7 +383,8 @@ namespace PromVesServer
                 _storagePN,
                 _cameraStatusVideo,
                 _cameraStatusPhoto,
-                _railcarWeightStorage);
+                _railcarWeightStorage,
+                resutConfig.Data.Protocol);
             //добавляем работу TCP/IP сервера в колекцию задач
             tasks.Add(tcp.StartAsync(stoppingToken));
             //сервер для ПН на порту 5003

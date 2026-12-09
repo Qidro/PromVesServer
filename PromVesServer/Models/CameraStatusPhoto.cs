@@ -15,6 +15,9 @@ namespace PromVesServer.Models
         // Признак того, что камера должна сделать фотографию.
         public bool PhotoRequested { get; private set; }
 
+        // Признак разрешения непрерывного захвата фотографий и их очистки.
+        public bool CaptureRun { get; set; }
+
         // requestId текущего запроса, полученный от клиента.
         public string? RequestId { get; private set; }
 

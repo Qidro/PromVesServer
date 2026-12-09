@@ -2,8 +2,8 @@
   "GeneralConfigurator": {
     "Protocol": "St",
     "Board": "None",
-    "UseCamera": false,
+    "UseCamera": true,
     "StateDynamic": true,
     "Recognition": true
   }
-}
+} 

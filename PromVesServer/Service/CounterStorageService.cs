@@ -62,6 +62,32 @@ namespace PromVesServer.Service
             }
         }
 
+        // Получение сумм для цифровых датчиков попарно: 1-2, 3-4, 5-6 и 7-8.
+        // Если хотя бы один датчик в паре недоступен, вся пара считается OFFLINE.
+        public string GetDigitalSensorMessage()
+        {
+            lock (_lock)
+            {
+                var sums = new string[4];
+
+                for (int pairIndex = 0; pairIndex < sums.Length; pairIndex++)
+                {
+                    int firstSensorId = pairIndex * 2 + 1;
+
+                    bool firstOnline = _values.TryGetValue(firstSensorId, out var firstState)
+                        && firstState.Online;
+                    bool secondOnline = _values.TryGetValue(firstSensorId + 1, out var secondState)
+                        && secondState.Online;
+
+                    sums[pairIndex] = firstOnline && secondOnline
+                        ? (firstState!.Weight + secondState!.Weight).ToString()
+                        : "OFFLINE";
+                }
+
+                return string.Join(";", sums);
+            }
+        }
+
         //public decimal GetSumWeighing()
         //{
         //    lock (_lock)
