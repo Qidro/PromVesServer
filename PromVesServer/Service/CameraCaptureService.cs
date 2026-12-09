@@ -11,6 +11,7 @@ namespace PromVesServer.Service
     {
         // 250 мс между кадрами соответствуют частоте 4 кадра в секунду.
         private const int CaptureIntervalMilliseconds = 250;
+        private const int MaxConsecutiveReadFailures = 10;
         // Интервал задаётся отдельно от интервала захвата, потому что очистка
         // не должна замедлять получение и сохранение кадров.
         // Первая проверка выполняется через 3 минуты после запуска задачи.
@@ -27,6 +28,7 @@ namespace PromVesServer.Service
         // Папка для одиночных фотографий вагона по команде клиента CapturePhoto.
         private readonly string _photoWagonPath;
 
+        private long frameNumberPhotoRecognition = 0;
         public CameraCaptureService(
             ILogger<CameraCaptureService> logger)
         {
@@ -323,33 +325,95 @@ namespace PromVesServer.Service
                     }
 
                     // VideoCapture использует FFmpeg внутри OpenCvSharp для декодирования
-                    // RTSP-потока. using гарантирует освобождение нативных ресурсов.
-                    using var capture = new VideoCapture(camera.GetRtspUrl(), VideoCaptureAPIs.FFMPEG);
-                    if (!capture.IsOpened())
+                    // RTSP-потока. При любой ошибке соединение должно быть явно закрыто
+                    // перед повторной попыткой подключения.
+                    VideoCapture? capture = null;
+                    try
                     {
-                        // Камера может быть временно недоступна или ещё не успеть загрузиться.
-                        // Повторное подключение выполняется без завершения всей службы.
-                        _logger.LogWarning("Не удалось подключиться к камере {CameraId} ({Ip}). Повтор через 5 секунд", cameraId, camera.Ip);
-                        await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-                        continue;
+                        capture = new VideoCapture(camera.GetRtspUrl(), VideoCaptureAPIs.FFMPEG);
+                        if (!capture.IsOpened())
+                        {
+                            // Камера может быть временно недоступна или ещё не успеть загрузиться.
+                            // Повторное подключение выполняется без завершения всей службы.
+                            _logger.LogWarning(
+                                "Не удалось подключиться к камере {CameraId} ({Ip}). Повтор через 5 секунд",
+                                cameraId,
+                                camera.Ip);
+                        }
+                        else
+                        {
+                            _logger.LogInformation(
+                                "Подключение к камере {CameraId} ({Ip}) установлено",
+                                cameraId,
+                                camera.Ip);
+                            await CaptureFramesAsync(
+                                capture,
+                                cameraPath,
+                                cameraId,
+                                stoppingToken,
+                                cameraStatusPhoto);
+                        }
                     }
-
-                    _logger.LogInformation("Подключение к камере {CameraId} ({Ip}) установлено", cameraId, camera.Ip);
-                    await CaptureFramesAsync(
-                        capture,
-                        cameraPath,
-                        cameraId,
-                        stoppingToken,
-                        cameraStatusPhoto);
+                    finally
+                    {
+                        if (capture is not null)
+                        {
+                            capture.Release();
+                            capture.Dispose();
+                        }
+                    }
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
                     return;
                 }
+                catch (OpenCVException ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Ошибка OpenCV при работе с камерой {CameraId}. Подключение будет пересоздано",
+                        cameraId);
+                }
+                catch (IOException ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Сетевое или файловое подключение камеры {CameraId} прервано. Выполняется реконнект",
+                        cameraId);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Нет доступа к ресурсу камеры или каталогу камеры {CameraId}. Повторная попытка подключения",
+                        cameraId);
+                }
+                catch (ObjectDisposedException ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Соединение с камерой {CameraId} было закрыто. Выполняется реконнект",
+                        cameraId);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Камера {CameraId} находится в некорректном состоянии. Подключение будет пересоздано",
+                        cameraId);
+                }
                 catch (Exception ex)
                 {
-                    // После сетевой ошибки соединение будет пересоздано на следующей итерации.
-                    _logger.LogError(ex, "Ошибка захвата кадров с камеры {CameraId}. Повтор через 5 секунд", cameraId);
+                    _logger.LogError(
+                        ex,
+                        "Непредвиденная ошибка захвата кадров с камеры {CameraId}. Подключение будет пересоздано",
+                        cameraId);
+                }
+
+                if (!stoppingToken.IsCancellationRequested && cameraStatusPhoto.CaptureRun)
+                {
+                    // Даём камере и сети время освободить старое соединение
+                    // перед созданием нового VideoCapture.
                     await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
                 }
             }
@@ -472,9 +536,9 @@ namespace PromVesServer.Service
         {
             // Mat хранит текущий кадр в нативной памяти OpenCV и должен быть освобождён.
             using var frame = new Mat();
-            long frameNumber = 0;
             var nextSaveTime = Stopwatch.GetTimestamp();
             var saveIntervalTicks = Stopwatch.Frequency * CaptureIntervalMilliseconds / 1000;
+            var consecutiveReadFailures = 0;
 
             while (cameraStatusPhoto.CaptureRun && !stoppingToken.IsCancellationRequested)
             {
@@ -482,27 +546,49 @@ namespace PromVesServer.Service
                 // RTSP-буфер накопит старые кадры и изображение начнёт отставать.
                 if (!capture.Read(frame) || frame.Empty())
                 {
-                    _logger.LogWarning("Камера {CameraId} не вернула кадр", cameraId);
-                    await Task.Delay(10, stoppingToken);
-                }
-                else if (Stopwatch.GetTimestamp() >= nextSaveTime)
-                {
-                    // В имени есть UTC-время и порядковый номер. Порядковый номер
-                    // предотвращает совпадение имён при сохранении нескольких кадров
-                    // в одну миллисекунду.
-                    var fileName = $"Camera{cameraId}_{frameNumber++:D8}.jpg";
-                    var filePath = Path.Combine(cameraPath, fileName);
-                    if (!Cv2.ImWrite(filePath, frame))
+                    consecutiveReadFailures++;
+
+                    _logger.LogWarning(
+                        "Камера {CameraId} не вернула кадр. Последовательных ошибок: {FailureCount}/{MaxFailures}",
+                        cameraId,
+                        consecutiveReadFailures,
+                        MaxConsecutiveReadFailures);
+
+                    if (consecutiveReadFailures >= MaxConsecutiveReadFailures)
                     {
-                        _logger.LogWarning("Не удалось сохранить кадр камеры {CameraId}: {FilePath}", cameraId, filePath);
+                        _logger.LogError(
+                            "Камера {CameraId} не возвращает кадры. Соединение будет закрыто и пересоздано",
+                            cameraId);
+
+                        throw new IOException(
+                            $"Камера {cameraId} не возвращает кадры в течение длительного времени");
                     }
 
-                    // Сохраняем один кадр раз в 250 мс, но до этого момента продолжаем
-                    // читать поток, поэтому сохраняемый кадр остаётся свежим.
-                    nextSaveTime = Stopwatch.GetTimestamp() + saveIntervalTicks;
-                    //await Task.Delay(1000);
+                    await Task.Delay(10, stoppingToken);
+                }
+                else
+                {
+                    consecutiveReadFailures = 0;
+
+                    if (Stopwatch.GetTimestamp() >= nextSaveTime)
+                    {
+                        // В имени есть UTC-время и порядковый номер. Порядковый номер
+                        // предотвращает совпадение имён при сохранении нескольких кадров
+                        // в одну миллисекунду.
+                        var fileName = $"Camera{cameraId}_{frameNumberPhotoRecognition++}.jpg";
+                        var filePath = Path.Combine(cameraPath, fileName);
+                        if (!Cv2.ImWrite(filePath, frame))
+                        {
+                            _logger.LogWarning("Не удалось сохранить кадр камеры {CameraId}: {FilePath}", cameraId, filePath);
+                        }
+
+                        // Сохраняем один кадр раз в 250 мс, но до этого момента продолжаем
+                        // читать поток, поэтому сохраняемый кадр остаётся свежим.
+                        nextSaveTime = Stopwatch.GetTimestamp() + saveIntervalTicks;
+                    }
                 }
             }
+            frameNumberPhotoRecognition = 0;
         }
     }
 }
