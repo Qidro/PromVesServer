@@ -218,9 +218,9 @@ namespace PromVesServer.Service
                     _serialPort.Write(command, 0, command.Length);
                     _logger.LogDebug(_serialPort.PortName + " открыт: 115200, 8N1.");
                     // Даём устройству время обработать первую команду.
-                    Thread.Sleep(1000);
+                    await Task.Delay(1000);
                     _serialPort.Write(comman2, 0, comman2.Length);
-                    Thread.Sleep(1000);
+                    await Task.Delay(1000);
 
                     // После открытия порта читаем входящие данные до отмены.
                     // ReadTimeout не позволяет зависнуть на Read навсегда,

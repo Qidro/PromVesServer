@@ -1,12 +1,13 @@
-﻿using System;
+﻿using PromVesServer.Models;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
-using PromVesServer.Models;
 
 namespace PromVesServer.Service
 {
@@ -1119,15 +1120,34 @@ namespace PromVesServer.Service
         //получение IP
         private static IPAddress GetLocalIPAddress()
         {
-            var host = Dns.GetHostEntry(Dns.GetHostName());
-
-            foreach (IPAddress ip in host.AddressList)
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (ip.AddressFamily == AddressFamily.InterNetwork)
-                    return ip;
+                if (ni.OperationalStatus != OperationalStatus.Up)
+                    continue;
+
+                if (ni.NetworkInterfaceType != NetworkInterfaceType.Wireless80211 &&
+                    ni.NetworkInterfaceType != NetworkInterfaceType.Ethernet)
+                    continue;
+
+                var properties = ni.GetIPProperties();
+
+                // Проверяем наличие шлюза по умолчанию
+                if (!properties.GatewayAddresses.Any(g =>
+                    g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                    !g.Address.Equals(IPAddress.Any)))
+                    continue;
+
+                foreach (var address in properties.UnicastAddresses)
+                {
+                    if (address.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !IPAddress.IsLoopback(address.Address))
+                    {
+                        return address.Address;
+                    }
+                }
             }
 
-            throw new Exception("Локальный IPv4 адрес не найден.");
+            throw new Exception("Основной локальный IPv4 адрес не найден.");
         }
 
         //---------------------------------------//
