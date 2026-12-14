@@ -111,7 +111,6 @@ namespace PromVesServer.Service
         /// Используется только в состоянии Waiting.
         /// </summary>
         private readonly decimal _baselineAlpha;
-        private decimal _dynamicCoefficient = 1m;
 
 
         // -------------------------------------------------
@@ -151,12 +150,6 @@ namespace PromVesServer.Service
             _baselineAlpha = baselineAlpha;
         }
 
-        public void SetDynamicCoefficient(decimal coefficient)
-        {
-            _dynamicCoefficient = coefficient;
-        }
-
-
         // -------------------------------------------------
         // 5. ОСНОВНОЙ МЕТОД
         // -------------------------------------------------
@@ -167,7 +160,7 @@ namespace PromVesServer.Service
         ///
         /// При частоте 150 пакетов в секунду
         /// этот метод будет вызываться примерно 150 раз в секунду.
-        public void AddMeasurement(int portId, decimal weight)
+        public void AddMeasurement(int portId, decimal weight, decimal dynamicCoefficient)
         {
             // Здесь будем хранить результат, если
             // в процессе обработки обнаружится окончание взвешивания.
@@ -384,7 +377,7 @@ namespace PromVesServer.Service
                                 PeakWeight = Math.Max(
                                     0,
                                     state.PeakWeight - state.StartWeight) *
-                                    _dynamicCoefficient,
+                                     dynamicCoefficient,
 
                                 InitialWeight = state.StartWeight,
 

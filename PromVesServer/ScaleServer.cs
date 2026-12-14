@@ -74,8 +74,7 @@ namespace PromVesServer
             }
             //получение коэффициента динамического взвешивания из файла конфигурации 
             //сохранение его в DynamicWeightCalculator
-            var dynamicCoefficient = _configuratorService.LoadDynamicCoefficient();
-            _dynamicWeightCalculator.SetDynamicCoefficient(dynamicCoefficient);
+            var dynamicCoefficients = _configuratorService.LoadDynamicCoefficients();
             if (resutConfig.Data.Board == "YHLBoard")
             {
                 if (resutConfigBoard.Success == true)
@@ -149,7 +148,8 @@ namespace PromVesServer
                         readerLogger,
                         _storage,
                         resutConfig.Data.Protocol == "ModbusRtu",
-                        _dynamicWeightCalculator);
+                        _dynamicWeightCalculator,
+                        dynamicCoefficients);
                         
                     //создание нового компонента в List
                     tasks.Add(
@@ -168,7 +168,8 @@ namespace PromVesServer
                         readerLogger,
                         _storage,
                         resutConfig.Data.Protocol == "Titan",
-                        _dynamicWeightCalculator);
+                        _dynamicWeightCalculator,
+                        dynamicCoefficients);
                     //создание нового компонента в List
                     tasks.Add(
                         _comPortService.ConnectSerialPortTitan(stoppingToken));
@@ -264,7 +265,7 @@ namespace PromVesServer
                 }
 
                 var digitalSettings = digitalSettingsResult.Data;
-                int quantity = digitalSettings[0].Quantity;
+                int quantity = digitalSettings[0].Quantity/2;
                 if (quantity < 1 ||
                     digitalSettings.Any(setting => setting.Quantity != quantity))
                 {
@@ -290,7 +291,8 @@ namespace PromVesServer
                         readerLogger,
                         _storage,
                         false,
-                        _dynamicWeightCalculator);
+                        _dynamicWeightCalculator,
+                        dynamicCoefficients);
 
                     tasks.Add(
                         _comPortService.ReadDigitalSensorAsync(stoppingToken, resutConfig.Data.StateDynamic));

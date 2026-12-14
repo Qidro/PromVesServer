@@ -18,10 +18,11 @@ namespace PromVesServer.Service
         }
 
         /// <summary>
-        /// Загружает коэффициент динамического взвешивания из ConfigDynamic.json.
-        /// При отсутствии или повреждении файла возвращает коэффициент 1.
+        /// Загружает четыре коэффициента динамического взвешивания
+        /// из ConfigDynamic.json.
+        /// При отсутствии или повреждении файла возвращает коэффициенты 1.
         /// </summary>
-        public decimal LoadDynamicCoefficient()
+        public DynamicCoefficientSettings LoadDynamicCoefficients()
         {
             // Все конфигурационные файлы хранятся в каталоге Configuration.
             string filePath = Path.Combine(
@@ -39,50 +40,59 @@ namespace PromVesServer.Service
                         filePath);
                 }
 
-                // Читаем и разбираем JSON-файл конфигурации.
-                using var document = JsonDocument.Parse(File.ReadAllText(filePath));
-                var settings = document.RootElement.GetProperty("DynamicSetting");
+                var options = new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                };
 
-                // В файле должна присутствовать непустая секция DynamicSetting.
-                if (settings.ValueKind != JsonValueKind.Array || settings.GetArrayLength() == 0)
+                string json = File.ReadAllText(filePath);
+                var configuration = JsonSerializer.Deserialize<DynamicSettingsConfiguration>(json, options);
+
+                if (configuration?.DynamicSetting is not { Count: > 0 })
                 {
                     throw new InvalidDataException(
                         $"В файле конфигурации отсутствует непустая секция DynamicSetting: {filePath}");
                 }
 
-                // Используем коэффициент из первого элемента секции.
-                var coefficient = settings[0].GetProperty("DynamicCoefficient").GetDecimal();
-                _logger.LogInformation("Коэффициент динамического взвешивания загружен: {Coefficient}", coefficient);
-                return coefficient;
+                var coefficients = configuration.DynamicSetting[0];
+                _logger.LogInformation(
+                    "Коэффициенты динамического взвешивания загружены: {Coefficient1}, {Coefficient2}, {Coefficient3}, {Coefficient4}, {Coefficient5}, {Coefficient6}",
+                    coefficients.DynamicCoefficient1,
+                    coefficients.DynamicCoefficient2,
+                    coefficients.DynamicCoefficient3,
+                    coefficients.DynamicCoefficient4,
+                    coefficients.DynamicCoefficient5,
+                    coefficients.DynamicCoefficient6);
+                return coefficients;
             }
             catch (FileNotFoundException ex)
             {
                 _logger.LogError($"Файл не найден {filePath}: {ex.Message}");
-                return 1m;
+                return new DynamicCoefficientSettings();
             }
             catch (UnauthorizedAccessException ex)
             {
                 _logger.LogError(
                     $"Нет доступа к файлу конфигурации {filePath}: {ex.Message}");
-                return 1m;
+                return new DynamicCoefficientSettings();
             }
             catch (DirectoryNotFoundException ex)
             {
                 _logger.LogError(
                     $"Директория не найдена {filePath}: {ex.Message}");
-                return 1m;
+                return new DynamicCoefficientSettings();
             }
             catch (IOException ex)
             {
                 _logger.LogError(
                     $"Ошибка ввода-вывода при работе с файлом {filePath}: {ex.Message}");
-                return 1m;
+                return new DynamicCoefficientSettings();
             }
             catch (InvalidDataException ex)
             {
                 _logger.LogError(
                     $"Некорректные данные конфигурации {filePath}: {ex.Message}");
-                return 1m;
+                return new DynamicCoefficientSettings();
             }
             catch (Exception ex)
             {
@@ -92,7 +102,7 @@ namespace PromVesServer.Service
                     ex,
                     "Не удалось открыть конфигурацию динамического коэффициента {FilePath}. Используется коэффициент 1",
                     filePath);
-                return 1m;
+                return new DynamicCoefficientSettings();
             }
         }
 

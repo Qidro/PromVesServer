@@ -31,11 +31,18 @@ namespace PromVesServer.Service
 
         // Калькулятор динамического взвешивания для цифровых датчиков.
         private readonly DynamicWeightCalculator _dynamicWeightCalculator;
+        private readonly DynamicCoefficientSettings _dynamicCoefficients;
 
         // Количество логических датчиков на одном физическом COM-порту.
         private readonly int _sensorQuantity;
         //private readonly StringBuilder _buffer = new();
-        public ComPortService(SerialPortSettingsModel settings, ILogger<ComPortService> logger, CounterStorageService storage, bool modbusRtu, DynamicWeightCalculator dynamicWeightCalculator)
+        public ComPortService(
+            SerialPortSettingsModel settings,
+            ILogger<ComPortService> logger,
+            CounterStorageService storage,
+            bool modbusRtu,
+            DynamicWeightCalculator dynamicWeightCalculator,
+            DynamicCoefficientSettings dynamicCoefficients)
         {
             //Индификатор порта
             IdPort = settings.Id;
@@ -57,6 +64,7 @@ namespace PromVesServer.Service
             _storage = storage;
             _modbusRtu = modbusRtu;
             _dynamicWeightCalculator = dynamicWeightCalculator;
+            _dynamicCoefficients = dynamicCoefficients;
 
             // Для цифрового датчика Quantity задаётся отдельной моделью.
             // Для остальных протоколов используется один логический порт.
@@ -183,7 +191,10 @@ namespace PromVesServer.Service
                             if (stateDynamic)
                             {
                                 // Обработка динамического обновления состояния
-                                _dynamicWeightCalculator.AddMeasurement(IdPort, value);
+                                _dynamicWeightCalculator.AddMeasurement(
+                                    IdPort,
+                                    value,
+                                    _dynamicCoefficients.GetCoefficient(IdPort));
                             }
                         }
                     }
@@ -398,41 +409,42 @@ namespace PromVesServer.Service
                     {
                         for (int sensorId = 1;
                              sensorId <= _sensorQuantity && !cancellationToken.IsCancellationRequested;
-                             sensorId++)
+                             sensorId += 2)
                         {
-                            string command = $"VAL{sensorId:D2}\r";
-                            byte[] commandBytes = Encoding.ASCII.GetBytes(command);
+                            int secondSensorId = sensorId + 1;
 
-                            // Запрашиваем показание конкретного датчика.
-                            await _serialPort.BaseStream.WriteAsync(commandBytes, cancellationToken);
-                            await _serialPort.BaseStream.FlushAsync(cancellationToken);
+                            // Для одной записи опрашиваем два физических датчика:
+                            // 1-2, 3-4, 5-6 и 7-8. Результат пары сохраняется
+                            // под идентификатором первого датчика.
+                            var firstRead = await TryReadDigitalSensorValueAsync(
+                                sensorId,
+                                cancellationToken);
+                            var secondRead = secondSensorId <= _sensorQuantity
+                                ? await TryReadDigitalSensorValueAsync(
+                                    secondSensorId,
+                                    cancellationToken)
+                                : (Success: false, Weight: 0m);
 
-                            _logger.LogDebug("[{Port}] Отправлена команда датчику {SensorId}: {Command}",
-                                NamePort, sensorId, command.Replace("\r", "\\r"));
-
-                            // Ответ может прийти несколькими частями, поэтому
-                            // читаем поток до завершающего символа CR.
-                            string message = await ReadDigitalSensorResponseAsync(cancellationToken);
-                            _logger.LogDebug("[{Port}] Ответ датчика {SensorId}: {Response}",
-                                NamePort, sensorId, message);
-
-                            if (TryParseDigitalSensorWeight(message, out decimal weight))
+                            if (firstRead.Success && secondRead.Success)
                             {
-                                // SensorId используется как логический идентификатор
-                                // стороны вагона в хранилище и агрегаторе.
-                                _storage.UpdateValue(sensorId, weight);
+                                decimal pairWeight = firstRead.Weight + secondRead.Weight;
+                                _storage.UpdateValue(sensorId, pairWeight);
+
                                 if (stateDynamic)
                                 {
-                                    _dynamicWeightCalculator.AddMeasurement(sensorId, weight);
+                                    _dynamicWeightCalculator.AddMeasurement(
+                                        sensorId,
+                                        pairWeight,
+                                        _dynamicCoefficients.GetCoefficient((sensorId + 1) / 2));
                                 }
                             }
                             else
                             {
                                 _logger.LogWarning(
-                                    "Не удалось преобразовать ответ цифрового датчика в вес: {Response}",
-                                    message);
+                                    "Не удалось получить оба значения пары цифровых датчиков {FirstSensorId}-{SecondSensorId}",
+                                    sensorId,
+                                    secondSensorId);
                             }
-
                         }
                     }
                 }
@@ -478,6 +490,42 @@ namespace PromVesServer.Service
                     }
                 }
             }
+        }
+
+        // Запрашивает и преобразует значение одного цифрового датчика.
+        private async Task<(bool Success, decimal Weight)> TryReadDigitalSensorValueAsync(
+            int sensorId,
+            CancellationToken cancellationToken)
+        {
+            string command = $"VAL{sensorId:D2}\r";
+            byte[] commandBytes = Encoding.ASCII.GetBytes(command);
+
+            await _serialPort.BaseStream.WriteAsync(commandBytes, cancellationToken);
+            await _serialPort.BaseStream.FlushAsync(cancellationToken);
+
+            _logger.LogDebug(
+                "[{Port}] Отправлена команда датчику {SensorId}: {Command}",
+                NamePort,
+                sensorId,
+                command.Replace("\r", "\\r"));
+
+            string message = await ReadDigitalSensorResponseAsync(cancellationToken);
+            _logger.LogDebug(
+                "[{Port}] Ответ датчика {SensorId}: {Response}",
+                NamePort,
+                sensorId,
+                message);
+
+            if (TryParseDigitalSensorWeight(message, out decimal weight))
+            {
+                return (true, weight);
+            }
+
+            _logger.LogWarning(
+                "Не удалось преобразовать ответ цифрового датчика {SensorId} в вес: {Response}",
+                sensorId,
+                message);
+            return (false, 0m);
         }
 
         // Читает ответ цифрового датчика до символа CR.

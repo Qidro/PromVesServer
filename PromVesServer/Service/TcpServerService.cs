@@ -148,8 +148,9 @@ namespace PromVesServer.Service
                     if (_protocol == "DigitalSensor")
                     {
                         // Формируем строку с текущим весом и отправляем её клиенту.
-                        byte[] buffer = Encoding.UTF8.GetBytes(_storage.GetDigitalSensorMessage() + "\n");
-
+                        //закомментированно для теста
+                        //byte[] buffer = Encoding.UTF8.GetBytes(_storage.GetDigitalSensorMessage() + "\n"); 
+                        byte[] buffer = Encoding.UTF8.GetBytes(_storage.GetMessage() + "\n");
                         await stream.WriteAsync(buffer, cancellationToken);
 
                         //_logger.LogInformation("Сообщение отправлено");
