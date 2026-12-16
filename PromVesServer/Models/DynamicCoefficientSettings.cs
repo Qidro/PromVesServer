@@ -30,6 +30,10 @@ namespace PromVesServer.Models
         [JsonPropertyName("DynamicCoefficient6")]
         public decimal DynamicCoefficient6 { get; set; } = 1m;
 
+        // Общий коэффициент сглаживания изменения текущего веса.
+        [JsonPropertyName("DeviationCoefficient")]
+        public decimal DeviationCoefficient { get; set; } = 0.25m;
+
         // Возвращает коэффициент по порядковому номеру источника.
         // Если номер не настроен, используется нейтральный коэффициент 1.
         public decimal GetCoefficient(int sourceNumber)

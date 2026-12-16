@@ -494,8 +494,7 @@ namespace PromVesServer.Service
 
         // Запрашивает и преобразует значение одного цифрового датчика.
         private async Task<(bool Success, decimal Weight)> TryReadDigitalSensorValueAsync(
-            int sensorId,
-            CancellationToken cancellationToken)
+            int sensorId, CancellationToken cancellationToken)
         {
             string command = $"VAL{sensorId:D2}\r";
             byte[] commandBytes = Encoding.ASCII.GetBytes(command);

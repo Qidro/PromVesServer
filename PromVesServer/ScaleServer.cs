@@ -75,6 +75,8 @@ namespace PromVesServer
             //получение коэффициента динамического взвешивания из файла конфигурации 
             //сохранение его в DynamicWeightCalculator
             var dynamicCoefficients = _configuratorService.LoadDynamicCoefficients();
+            _dynamicWeightCalculator.SetDeviationCoefficient(
+                dynamicCoefficients.DeviationCoefficient);
             if (resutConfig.Data.Board == "YHLBoard")
             {
                 if (resutConfigBoard.Success == true)
@@ -267,7 +269,7 @@ namespace PromVesServer
                 var digitalSettings = digitalSettingsResult.Data;
                 int quantity = digitalSettings[0].Quantity/2;
                 if (quantity < 1 ||
-                    digitalSettings.Any(setting => setting.Quantity != quantity))
+                    digitalSettings.Any(setting => setting.Quantity/2 != quantity))
                 {
                     _logger.LogError(
                         "Некорректное количество цифровых датчиков. Для всех портов Quantity должен быть одинаковым и больше нуля");

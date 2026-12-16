@@ -56,13 +56,14 @@ namespace PromVesServer.Service
 
                 var coefficients = configuration.DynamicSetting[0];
                 _logger.LogInformation(
-                    "Коэффициенты динамического взвешивания загружены: {Coefficient1}, {Coefficient2}, {Coefficient3}, {Coefficient4}, {Coefficient5}, {Coefficient6}",
+                    "Коэффициенты динамического взвешивания загружены: {Coefficient1}, {Coefficient2}, {Coefficient3}, {Coefficient4}, {Coefficient5}, {Coefficient6}. Коэффициент отклонения: {DeviationCoefficient}",
                     coefficients.DynamicCoefficient1,
                     coefficients.DynamicCoefficient2,
                     coefficients.DynamicCoefficient3,
                     coefficients.DynamicCoefficient4,
                     coefficients.DynamicCoefficient5,
-                    coefficients.DynamicCoefficient6);
+                    coefficients.DynamicCoefficient6,
+                    coefficients.DeviationCoefficient);
                 return coefficients;
             }
             catch (FileNotFoundException ex)

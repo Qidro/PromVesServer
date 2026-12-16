@@ -8,7 +8,7 @@
       "Parity": "None",
       "StopBits": "One",
       "Handshake": "None",
-      "Quantity": 1
+      "Quantity": 8
     }
   ]
 }

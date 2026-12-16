@@ -1,7 +1,7 @@
 {
   "GeneralConfigurator": {
     "Protocol": "St",
-    "Board": "None",
+    "Board": "GreenBoard",
     "UseCamera": true,
     "StateDynamic": true,
     "Recognition": true

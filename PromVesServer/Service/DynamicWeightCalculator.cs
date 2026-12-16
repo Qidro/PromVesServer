@@ -111,6 +111,8 @@ namespace PromVesServer.Service
         /// Используется только в состоянии Waiting.
         /// </summary>
         private readonly decimal _baselineAlpha;
+        // Общий коэффициент сглаживания входящих измерений.
+        private decimal _deviationCoefficient = 0.25m;
 
 
         // -------------------------------------------------
@@ -148,6 +150,12 @@ namespace PromVesServer.Service
                 TimeSpan.FromMilliseconds(minWeighingTimeMs);
 
             _baselineAlpha = baselineAlpha;
+        }
+
+        // Устанавливает общий коэффициент сглаживания из ConfigDynamic.json.
+        public void SetDeviationCoefficient(decimal coefficient)
+        {
+            _deviationCoefficient = coefficient;
         }
 
         // -------------------------------------------------
@@ -244,7 +252,7 @@ namespace PromVesServer.Service
                 //
                 // Это уменьшает влияние небольших колебаний.
                 state.FilteredWeight +=
-                    0.25m * (weight - state.FilteredWeight);
+                    _deviationCoefficient * (weight - state.FilteredWeight);
 
                 decimal currentWeight = state.FilteredWeight;
 

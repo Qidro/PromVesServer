@@ -1,7 +1,13 @@
 {
   "DynamicSetting": [
     {
-      "DynamicCoefficient": 0.5
+      "DynamicCoefficient1": 2,
+      "DynamicCoefficient2": 3,
+      "DynamicCoefficient3": 1.3,
+      "DynamicCoefficient4": 1.32,
+      "DynamicCoefficient5": 4,
+      "DynamicCoefficient6": 1,
+      "DeviationCoefficient": 0.23
     }
   ]
 }
