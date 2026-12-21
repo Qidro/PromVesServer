@@ -28,7 +28,7 @@
       "Parity": "None",
       "StopBits": "One",
       "Handshake": "None",
-      "slaveAddress": 3
+      "slaveAddress": 1
     },
     {
       "Id": 4,
@@ -38,7 +38,7 @@
       "Parity": "None",
       "StopBits": "One",
       "Handshake": "None",
-      "slaveAddress": 1
+      "slaveAddress": 3
     }
   ]
 }

@@ -309,9 +309,11 @@ namespace PromVesServer
             // Загружаем и проверяем конфигурацию камер.
             // Задачи подключения создаются только после успешного результата.
             var camerasConfigResult = await _cameraCaptureService.GetConfigurationAsync(stoppingToken);
-            if (resutConfig.Data.UseCamera == false)
+            if (!resutConfig.Data.UseCameraPhoto &&
+                !resutConfig.Data.UseCameraVideo &&
+                !resutConfig.Data.Recognition)
             {
-                _logger.LogInformation("Камеры не будут запущены, так как использование камер отключено.");
+                _logger.LogInformation("Камеры не будут запущены, так как фото, видео и распознавание отключены.");
             }
             else if (!camerasConfigResult.Success || camerasConfigResult.Data == null)
             {
@@ -329,7 +331,7 @@ namespace PromVesServer
                 foreach (var camera in camerasConfigResult.Data.Cameras)
                 {
                     _logger.LogInformation($"Запуск камеры {camera.Id}, типа: {camera.Type}");
-                    if (camera.Type == "video")
+                    if (camera.Type == "video" && resutConfig.Data.UseCameraVideo)
                     {
                         tasks.Add(Task.Run(
                             () => _cameraCaptureService.RecordVideoAsync(
@@ -339,7 +341,7 @@ namespace PromVesServer
                                 _cameraStatusVideo),
                             stoppingToken));
                     }
-                    else if (camera.Type == "photo")
+                    else if (camera.Type == "photo" && resutConfig.Data.UseCameraPhoto)
                     {
                         // Задача ждёт команду CapturePhoto от клиента, делает
                         // одну фотографию в папку PhotoWagon и возвращает
@@ -352,7 +354,7 @@ namespace PromVesServer
                                 _cameraStatusPhoto),
                             stoppingToken));
                     }
-                    else if (camera.Type == "recognition")
+                    else if (camera.Type == "recognition" && resutConfig.Data.Recognition)
                     {
                         tasks.Add(Task.Run(
                          () => _cameraCaptureService.CaptureCameraAsync(
@@ -403,7 +405,9 @@ namespace PromVesServer
             }
             // Сервер команд на порту 5005 используется для видеозаписи,
             // фотографий и управления приложением распознавания вагонов.
-            if (resutConfig.Data.UseCamera == true || resutConfig.Data.Recognition == true)
+            if (resutConfig.Data.UseCameraPhoto ||
+                resutConfig.Data.UseCameraVideo ||
+                resutConfig.Data.Recognition)
             {
                 tasks.Add(tcp.StartVideoAsync(stoppingToken));
             }

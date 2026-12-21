@@ -2,7 +2,7 @@
   "SerialPortsDigitalSensor": [
     {
       "Id": 1,
-      "PortName": "COM7",
+      "PortName": "COM21",
       "BaudRate": 19200,
       "DataBits": 8,
       "Parity": "None",

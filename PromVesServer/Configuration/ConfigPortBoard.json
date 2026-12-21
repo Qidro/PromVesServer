@@ -2,7 +2,7 @@
   "SerialPortsBoards": [
     {
       "Id": 1,
-      "PortName": "COM23",
+      "PortName": "COM25",
       "BaudRate": 1200,
       "DataBits": 8,
       "Parity": 0,

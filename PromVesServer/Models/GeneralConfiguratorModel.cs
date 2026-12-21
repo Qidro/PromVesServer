@@ -11,8 +11,11 @@ namespace PromVesServer.Models
         public string Protocol { get; set; } = "";
         //название табла
         public string Board { get; set; } = "";
-        //разрешение использования камер
-        public bool UseCamera { get; set; }
+        // Разрешение использования камер для создания фотографий.
+        public bool UseCameraPhoto { get; set; }
+
+        // Разрешение использования камер для записи видео.
+        public bool UseCameraVideo { get; set; }
         //режим динамического отображения состояния
         public bool StateDynamic { get; set; }
 
