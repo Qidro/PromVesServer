@@ -831,7 +831,7 @@ namespace PromVesServer.Service
 
                         _= SendVideoFileNameOnceAsync(stream, cancellationToken);
                     }
-                    else if (string.Equals(command, "EndCapture", StringComparison.OrdinalIgnoreCase))
+                    else if (string.Equals(command, "EndCapture", StringComparison.OrdinalIgnoreCase)) //окончание
                     {
                         _cameraStatusVideo.CameraRun = false;
                         _cameraStatusPhoto.CaptureRun = false;
