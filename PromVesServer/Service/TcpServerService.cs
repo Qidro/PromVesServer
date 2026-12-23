@@ -716,6 +716,58 @@ namespace PromVesServer.Service
             }
         }
 
+        // Копирует фотографию в папку Storage и возвращает новый путь к ней.
+        // Здесь собрана вся логика работы с фотографиями, чтобы обработчик TCP-сообщений
+        // не занимался созданием папок и копированием файлов.
+        private static async Task<string> CopyPhotoToStorageAsync(
+            string sourcePhotoPath,
+            CancellationToken cancellationToken)
+        {
+            // Если клиент прислал относительный путь, превращаем его в полный.
+            string fullSourcePhotoPath = Path.GetFullPath(sourcePhotoPath);
+
+            // Storage должна находиться рядом с приложением. Это важно для Windows-службы:
+            // её текущий рабочий каталог может отличаться от каталога с программой.
+            string storageDirectory = Path.Combine(AppContext.BaseDirectory, "Storage");
+            Directory.CreateDirectory(storageDirectory);
+
+            // Берём только имя файла, чтобы фотография всегда попадала прямо в Storage,
+            // а вложенные каталоги из исходного пути не создавались.
+            string storagePhotoPath = Path.Combine(
+                storageDirectory,
+                Path.GetFileName(fullSourcePhotoPath));
+
+            // Если фотография уже находится в Storage, повторно копировать её не нужно.
+            // Попытка скопировать файл в самого себя завершится ошибкой.
+            if (!string.Equals(
+                    fullSourcePhotoPath,
+                    storagePhotoPath,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                // Если файл с таким именем уже есть, заменяем его новой фотографией.
+                // Асинхронная запись не блокирует поток обработки TCP-клиента на время
+                // копирования большой фотографии.
+                await using FileStream sourceStream = new(
+                    fullSourcePhotoPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    bufferSize: 81920,
+                    useAsync: true);
+                await using FileStream storageStream = new(
+                    storagePhotoPath,
+                    FileMode.Create,
+                    FileAccess.Write,
+                    FileShare.None,
+                    bufferSize: 81920,
+                    useAsync: true);
+
+                await sourceStream.CopyToAsync(storageStream, cancellationToken);
+            }
+
+            return storagePhotoPath;
+        }
+
         // Читает построчные JSON-сообщения от одного клиента распознавания.
         private async Task HandleRecognitionClientAsync(
             TcpClient client,
@@ -752,6 +804,21 @@ namespace PromVesServer.Service
                             _logger.LogWarning("Получено пустое сообщение распознавания");
                             continue;
                         }
+
+                        if (string.IsNullOrWhiteSpace(data.FileNamePhoto))
+                        {
+                            _logger.LogWarning(
+                                "В данных распознавания отсутствует имя фотографии для вагона {Number}",
+                                data.Number);
+                            continue;
+                        }
+
+                        // Сначала копируем фотографию и только после успешного копирования
+                        // изменяем объект данных. Поэтому в список и очередь не попадёт
+                        // сообщение с путём, по которому фотография фактически недоступна.
+                        data.FileNamePhoto = await CopyPhotoToStorageAsync(
+                            data.FileNamePhoto,
+                            cancellationToken);
 
                         lock (_recognitionDataLock)
                         {
